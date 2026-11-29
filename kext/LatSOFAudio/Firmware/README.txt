@@ -1,13 +1,13 @@
 Firmware is NOT redistributed in this repository.
 
-Download `sof-cml.ri` (or the firmware file matching your SoC) from the
+Download `sof-adl.ri` (or the firmware file matching your SoC) from the
 official Sound Open Firmware binary releases:
 
     https://github.com/thesofproject/sof-bin/releases
 
 and place it in this directory:
 
-    kext/LatSOFAudio/Firmware/sof-cml.ri
+    kext/LatSOFAudio/Firmware/sof-adl.ri
 
 The file is embedded into the kext binary at link time via
 `sof_firmware_embed.s` (.incbin), so no runtime file loading is needed.

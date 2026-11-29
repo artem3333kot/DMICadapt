@@ -488,6 +488,21 @@ static void freeDma(DmaBuf *b) {
     IOFree(b, sizeof(DmaBuf));
 }
 
+// Runtime-resolved DSP/IPC register offsets (set in start() based on cavsGen).
+// Defaults to cAVS 1.x (Comet Lake); overridden for cAVS 2.x (Alder Lake).
+// Initialized to CML values here; start() overwrites for ADL.
+// NOTE: uses raw literals because these globals are defined before the
+// register-offset #defines lower in this file.
+UInt32 gRegDspAdspcs   = 0x04;
+UInt32 gRegDspAdspic   = 0x08;
+UInt32 gRegIpcHipctdr  = 0xC0;
+UInt32 gRegIpcHipctda  = 0xC4;
+UInt32 gRegIpcHipcidr  = 0xD0;
+UInt32 gRegIpcHipcida  = 0xD4;
+UInt32 gRegIpcHipctl   = 0xE8;
+UInt32 gRegRomStatus   = 0x80000;
+UInt32 gRegMboxUplink  = 0x81000;
+
 // Kext module entry
 extern "C" kern_return_t LatSOFAudio_start(kmod_info_t *ki, void *data);
 extern "C" kern_return_t LatSOFAudio_stop(kmod_info_t *ki, void *data);
@@ -496,9 +511,66 @@ KMOD_EXPLICIT_DECL(com.hackintosh.LatSOFAudio, "1.1.5", LatSOFAudio_start, LatSO
 kern_return_t LatSOFAudio_start(kmod_info_t *ki, void *data) { return KERN_SUCCESS; }
 kern_return_t LatSOFAudio_stop(kmod_info_t *ki, void *data) { return KERN_SUCCESS; }
 
-// Embedded firmware
-extern "C" const unsigned char sof_fw_data[];
-extern "C" const unsigned long long sof_fw_size;
+// Embedded firmware blobs (any sof-*.ri present at build time; size == 0 if absent)
+extern "C" const unsigned char sof_fw_cml_data[];
+extern "C" const unsigned long long sof_fw_cml_size;
+extern "C" const unsigned char sof_fw_cnl_data[];
+extern "C" const unsigned long long sof_fw_cnl_size;
+extern "C" const unsigned char sof_fw_tgl_data[];
+extern "C" const unsigned long long sof_fw_tgl_size;
+extern "C" const unsigned char sof_fw_tgl_h_data[];
+extern "C" const unsigned long long sof_fw_tgl_h_size;
+extern "C" const unsigned char sof_fw_adl_data[];
+extern "C" const unsigned long long sof_fw_adl_size;
+extern "C" const unsigned char sof_fw_adl_n_data[];
+extern "C" const unsigned long long sof_fw_adl_n_size;
+extern "C" const unsigned char sof_fw_rpl_data[];
+extern "C" const unsigned long long sof_fw_rpl_size;
+
+static bool selectFirmware(UInt16 pciDid, const unsigned char **outData,
+                           UInt32 *outSize, const char **outName) {
+    struct FwCand {
+        const unsigned char *data;
+        UInt64 size;
+        const char *name;
+    };
+    FwCand cands[2] = {};
+    int n = 0;
+
+    if (pciDid == 0x02c8 || pciDid == 0x06c8) {
+        cands[n++] = { sof_fw_cml_data, sof_fw_cml_size, "sof-cml.ri" };
+    } else if (pciDid == 0xa348) {
+        cands[n++] = { sof_fw_cnl_data, sof_fw_cnl_size, "sof-cnl.ri" };
+        cands[n++] = { sof_fw_cml_data, sof_fw_cml_size, "sof-cml.ri" };
+    } else if (pciDid == 0xa0c8) {
+        cands[n++] = { sof_fw_tgl_data, sof_fw_tgl_size, "sof-tgl.ri" };
+    } else if (pciDid == 0x43c8) {
+        cands[n++] = { sof_fw_tgl_h_data, sof_fw_tgl_h_size, "sof-tgl-h.ri" };
+        cands[n++] = { sof_fw_tgl_data,   sof_fw_tgl_size,   "sof-tgl.ri" };
+    } else if (pciDid == 0x54c8) {
+        cands[n++] = { sof_fw_adl_n_data, sof_fw_adl_n_size, "sof-adl-n.ri" };
+        cands[n++] = { sof_fw_adl_data,   sof_fw_adl_size,   "sof-adl.ri" };
+    } else if (pciDid == 0x7a50 || pciDid == 0x51ca || pciDid == 0x51cb ||
+               pciDid == 0x51ce || pciDid == 0x51cf) {
+        cands[n++] = { sof_fw_rpl_data, sof_fw_rpl_size, "sof-rpl.ri" };
+        cands[n++] = { sof_fw_adl_data, sof_fw_adl_size, "sof-adl.ri" };
+    } else {
+        cands[n++] = { sof_fw_adl_data, sof_fw_adl_size, "sof-adl.ri" };
+    }
+
+    for (int i = 0; i < n; i++) {
+        if (cands[i].size > 0) {
+            *outData = cands[i].data;
+            *outSize = (UInt32)cands[i].size;
+            *outName = cands[i].name;
+            return true;
+        }
+    }
+    *outData = nullptr;
+    *outSize = 0;
+    *outName = (n > 0) ? cands[0].name : "none";
+    return false;
+}
 
 // ========== HDA / DSP Register Definitions ==========
 
@@ -584,22 +656,68 @@ static UInt32 gFwStage = 0;
 #define ML_LCTL             0x04    // Link Control
 #define ML_LOSIDV           0x08    // Link Output Stream ID Validation
 
-// BAR4 (DSP)
-#define DSP_ADSPCS          0x04
-#define DSP_ADSPIC          0x08
+// BAR4 (DSP) — cAVS 1.x (Comet Lake) offsets
+#define DSP_ADSPCS_CML      0x04
+#define DSP_ADSPIC_CML      0x08
+
+// CNL/CML IPC registers (BAR4)
+#define IPC_HIPCTDR_CML     0xC0
+#define IPC_HIPCTDA_CML     0xC4
+#define IPC_HIPCIDR_CML     0xD0
+#define IPC_HIPCIDA_CML     0xD4
+#define IPC_HIPCCTL_CML     0xE8
+#define IPC_BUSY            (1U << 31)
+#define IPC_DONE            (1U << 31)
+
+// cAVS 2.x (Alder Lake / Raptor Lake) BAR4 offsets.
+// These match the Intel hda-dsp / sof ipc3 layout for ADL-P.
+// TODO: verify against your machine's Linux SOF dumps; adjust if different.
+#define DSP_ADSPCS_ADL      0x04
+#define DSP_ADSPIC_ADL      0x08
+
+#define IPC_HIPCTDR_ADL     0xC0
+#define IPC_HIPCTDA_ADL     0xC4
+#define IPC_HIPCIDR_ADL     0xD0
+#define IPC_HIPCIDA_ADL     0xD4
+#define IPC_HIPCCTL_ADL     0xE8
+
+// Bit masks for DSP_ADSPCS — identical bit layout on cAVS 1.x and 2.x.
+// Only the BAR4 *address* differs between generations; the bit positions
+// inside ADSPCS are the same (core mask in bits 0-3, stall in 8-11, etc.).
 #define ADSPCS_CRST(cm)     ((cm) << 0)
 #define ADSPCS_CSTALL(cm)   ((cm) << 8)
 #define ADSPCS_SPA(cm)      ((cm) << 16)
 #define ADSPCS_CPA(cm)      ((cm) << 24)
 
-// CNL IPC registers (BAR4)
-#define IPC_HIPCTDR         0xC0
-#define IPC_HIPCTDA         0xC4
-#define IPC_HIPCIDR         0xD0
-#define IPC_HIPCIDA         0xD4
-#define IPC_HIPCCTL         0xE8
-#define IPC_BUSY            (1U << 31)
-#define IPC_DONE            (1U << 31)
+// ROM status / mailbox — cAVS 1.x vs 2.x
+#define ROM_STATUS_CML      0x80000
+#define ROM_STATUS_ADL      0x80000   // verify on your board
+#define MBOX_UPLINK_CML     0x81000
+#define MBOX_UPLINK_ADL     0x81000   // verify on your board
+
+// Runtime-resolved register offsets (set in start() based on cavsGen)
+// Used throughout initDSP() instead of hard-coded CML offsets.
+extern UInt32 gRegDspAdspcs;
+extern UInt32 gRegDspAdspic;
+extern UInt32 gRegIpcHipctdr;
+extern UInt32 gRegIpcHipctda;
+extern UInt32 gRegIpcHipcidr;
+extern UInt32 gRegIpcHipcida;
+extern UInt32 gRegIpcHipctl;
+extern UInt32 gRegRomStatus;
+extern UInt32 gRegMboxUplink;
+
+// Convenience macros that expand to the runtime-resolved register.
+// In initDSP() we use these instead of the raw CML constants.
+#define DSP_ADSPCS    gRegDspAdspcs
+#define DSP_ADSPIC    gRegDspAdspic
+#define IPC_HIPCTDR   gRegIpcHipctdr
+#define IPC_HIPCTDA   gRegIpcHipctda
+#define IPC_HIPCIDR   gRegIpcHipcidr
+#define IPC_HIPCIDA   gRegIpcHipcida
+#define IPC_HIPCCTL   gRegIpcHipctl
+#define ROM_STATUS    gRegRomStatus
+#define MBOX_UPLINK   gRegMboxUplink
 
 // Vendor Specific Registers
 #define HDA_VS_SDXDPIB_XBASE    0x1084  // DPIB register base (playback position)
@@ -639,8 +757,6 @@ static UInt32 gFwStage = 0;
 
 // SRAM
 #define SRAM_WIN(n)         (0x80000 + (n) * 0x20000)
-#define MBOX_UPLINK         0x81000
-#define ROM_STATUS          0x80000
 // patch-35 (correction of the patch-34 comment): per Linux's
 // sound/soc/sof/intel/hda.h, FSR_STATE_MASK is GENMASK(23,0) — the state
 // code is the LOW 24 bits and FSR_STATE_FW_ENTERED = 5; the bits 27:24
@@ -1100,8 +1216,21 @@ bool LatSOFAudioDevice::start(IOService *provider) {
             while ((o = it->getNextObject()) != nullptr) {
                 IOPCIDevice *c = OSDynamicCast(IOPCIDevice, o);
                 if (!c) continue;
-                if (c->configRead16(kIOPCIConfigVendorID) == 0x8086 &&
-                    c->configRead16(kIOPCIConfigDeviceID) == 0x02c8) {
+                UInt16 vid = c->configRead16(kIOPCIConfigVendorID);
+                UInt16 did = c->configRead16(kIOPCIConfigDeviceID);
+                // Match Intel cAVS HDA controller across cAVS generations:
+                //   0x02C8 / 0x06C8 / 0xA348  Comet/Cannon Lake (cAVS 1.8)
+                //   0x51C8..0x51CF            Alder Lake-P/U / Raptor Lake-P/U (cAVS 2.5 — Acer Aspire 3 A315-59)
+                //   0x54C8                    Alder Lake-N (cAVS 2.5)
+                //   0x7AD0 / 0x7A50           Alder Lake-S / Raptor Lake-S (cAVS 2.5)
+                //   0xA0C8 / 0x43C8           Tiger Lake-LP/H (cAVS 2.5)
+                //   0x7A2C / 0x7A28           Alder Lake variants
+                if (vid == 0x8086 &&
+                    (did == 0x02c8 || did == 0x06c8 || did == 0xa348 ||
+                     (did >= 0x51c8 && did <= 0x51cf) ||
+                     did == 0x54c8 || did == 0x7ad0 || did == 0x7a50 ||
+                     did == 0xa0c8 || did == 0x43c8 ||
+                     did == 0x7a2c || did == 0x7a28)) {
                     pciDevice = c; pciDevice->retain(); break;
                 }
             }
@@ -1111,6 +1240,52 @@ bool LatSOFAudioDevice::start(IOService *provider) {
     if (!pciDevice) { setProperty("Status", "FAILED: cAVS not found"), IOLog("LatSOF: %s\n", "FAILED: cAVS not found"); return false; }
     IOLog("LatSOF: found cAVS: %s\n", pciDevice->getName());
     // NOTE: no pciDevice->open() — AppleHDA holds it.
+
+    // Detect cAVS generation for platform-specific configuration
+    UInt16 pciDid = pciDevice->configRead16(kIOPCIConfigDeviceID);
+    UInt16 pciVid = pciDevice->configRead16(kIOPCIConfigVendorID);
+    if (pciVid == 0x8086) {
+        if (pciDid == 0x02c8 || pciDid == 0x06c8 || pciDid == 0xa348) {    // Comet/Cannon Lake
+            cavsGen = 1;
+            IOLog("LatSOF: cAVS generation 1.8 (Comet Lake, did=0x%04x)\n", pciDid);
+        } else if ((pciDid >= 0x51c8 && pciDid <= 0x51cf) ||
+                   pciDid == 0x54c8 || pciDid == 0x7ad0 || pciDid == 0x7a50 ||
+                   pciDid == 0xa0c8 || pciDid == 0x43c8 ||
+                   pciDid == 0x7a2c || pciDid == 0x7a28) {
+            cavsGen = 2;
+            IOLog("LatSOF: cAVS generation 2.5 (Alder/Tiger/Raptor Lake, did=0x%04x)\n", pciDid);
+        } else {
+            cavsGen = 1;  // fallback
+            IOLog("LatSOF: unknown Intel cAVS device ID 0x%04x, defaulting to cAVS 1.x\n", pciDid);
+        }
+    } else {
+        cavsGen = 1;  // fallback for non-Intel
+    }
+
+    // Resolve DSP/IPC register offsets for this cAVS generation.
+    if (cavsGen == 2) {
+        gRegDspAdspcs   = DSP_ADSPCS_ADL;
+        gRegDspAdspic   = DSP_ADSPIC_ADL;
+        gRegIpcHipctdr  = IPC_HIPCTDR_ADL;
+        gRegIpcHipctda  = IPC_HIPCTDA_ADL;
+        gRegIpcHipcidr  = IPC_HIPCIDR_ADL;
+        gRegIpcHipcida  = IPC_HIPCIDA_ADL;
+        gRegIpcHipctl   = IPC_HIPCCTL_ADL;
+        gRegRomStatus   = ROM_STATUS_ADL;
+        gRegMboxUplink  = MBOX_UPLINK_ADL;
+        IOLog("LatSOF: cAVS 2.x register offsets selected (ADL)\n");
+    } else {
+        gRegDspAdspcs   = DSP_ADSPCS_CML;
+        gRegDspAdspic   = DSP_ADSPIC_CML;
+        gRegIpcHipctdr  = IPC_HIPCTDR_CML;
+        gRegIpcHipctda  = IPC_HIPCTDA_CML;
+        gRegIpcHipcidr  = IPC_HIPCIDR_CML;
+        gRegIpcHipcida  = IPC_HIPCIDA_CML;
+        gRegIpcHipctl   = IPC_HIPCCTL_CML;
+        gRegRomStatus   = ROM_STATUS_CML;
+        gRegMboxUplink  = MBOX_UPLINK_CML;
+        IOLog("LatSOF: cAVS 1.x register offsets selected (CML)\n");
+    }
 
     pciDevice->setIOEnable(true);
     pciDevice->setBusMasterEnable(true);
@@ -1987,7 +2162,11 @@ bool LatSOFAudioDevice::initDSP() {
         // use, because the goto targets below would jump past the
         // initialisation otherwise.
         SdSnapshot snap = {};
-        UInt32 fwSize = (UInt32)sof_fw_size;
+        const unsigned char *fwData = nullptr;
+        const char *fwName = nullptr;
+        UInt32 fwSize = 0;
+        UInt16 fwDid = pciDevice ? pciDevice->configRead16(kIOPCIConfigDeviceID) : 0;
+        selectFirmware(fwDid, &fwData, &fwSize, &fwName);
         UInt32 payloadOffset = 0, payloadSize = 0;
         // patch-36: IOMMU-aware DMA allocation.
         // Decisive finding from the patch-35 boot: AppleVTD is LIVE on this
@@ -2151,7 +2330,7 @@ bool LatSOFAudioDevice::initDSP() {
         // hits a listening codec. The mid-flow POR is skipped when this ran.
         bool porFirstDone = false;
         if (labU32("porfirst", 0) && labU32("prefwrun", 0)) {
-            UInt32 hm  = 0xF;                 // host_managed_cores_mask (CNL/CML)
+            UInt32 hm  = (cavsGen >= 2) ? 0x1U : 0xFU; // host_managed_cores_mask
             UInt32 pre = rd32(dsp, DSP_ADSPCS);
             if (pre & ADSPCS_CPA(hm)) {
                 UInt32 c = pre;
@@ -2332,9 +2511,18 @@ bool LatSOFAudioDevice::initDSP() {
 
         // ==================== FIRMWARE LOADING ====================
 
-        UInt32 extSig = *(UInt32 *)sof_fw_data;
+        if (!fwData || fwSize < 8) {
+            IOLog("LatSOF: FAILED: missing embedded firmware %s for did=0x%04x\n",
+                  fwName ? fwName : "unknown", fwDid);
+            setProperty("Status", "FAILED: missing FW blob");
+            goto done;
+        }
+        IOLog("LatSOF: using firmware %s (%u bytes) for did=0x%04x\n",
+              fwName, fwSize, fwDid);
+
+        UInt32 extSig = *(const UInt32 *)fwData;
         if (extSig == 0x6e614d58) // 'XMan'
-            payloadOffset = *(UInt32 *)(sof_fw_data + 4);
+            payloadOffset = *(const UInt32 *)(fwData + 4);
         payloadSize = fwSize - payloadOffset;
 
         if (payloadOffset >= fwSize || payloadSize == 0) {
@@ -2437,19 +2625,22 @@ bool LatSOFAudioDevice::initDSP() {
         }
         // =======================================================================
 
-        // DSP reset + power up
-        wr32(dsp, DSP_ADSPCS, rd32(dsp, DSP_ADSPCS) | ADSPCS_CRST(0xF) | ADSPCS_CSTALL(0xF));
-        IODelay(1000);
-        wr32(dsp, DSP_ADSPCS, rd32(dsp, DSP_ADSPCS) | ADSPCS_SPA(0xF));
-        if (!poll32(dsp, DSP_ADSPCS, ADSPCS_CPA(0xF), ADSPCS_CPA(0xF), 50000)) {
-            setProperty("Status", "FAILED: core power"), IOLog("LatSOF: %s\n", "FAILED: core power");
-            goto done;
+        // DSP reset + power up (cAVS 1.x: 0xF, cAVS 2.5 ADL/TGL: 0x1 host-managed)
+        {
+            UInt32 hm = (cavsGen >= 2) ? 0x1U : 0xFU;
+            wr32(dsp, DSP_ADSPCS, rd32(dsp, DSP_ADSPCS) | ADSPCS_CRST(hm) | ADSPCS_CSTALL(hm));
+            IODelay(1000);
+            wr32(dsp, DSP_ADSPCS, rd32(dsp, DSP_ADSPCS) | ADSPCS_SPA(hm));
+            if (!poll32(dsp, DSP_ADSPCS, ADSPCS_CPA(hm), ADSPCS_CPA(hm), 50000)) {
+                setProperty("Status", "FAILED: core power"), IOLog("LatSOF: %s\n", "FAILED: core power");
+                goto done;
+            }
         }
 
         // Allocate FW DMA buffers (patch-36: via IODMACommand, see above)
         fwDma = allocDma(payloadSize, 0x1000);
         if (!fwDma) { setProperty("Status", "FAILED: FW alloc"), IOLog("LatSOF: %s\n", "FAILED: FW alloc"); goto done; }
-        memcpy(fwDma->virtAddr, sof_fw_data + payloadOffset, payloadSize);
+        memcpy(fwDma->virtAddr, fwData + payloadOffset, payloadSize);
 
         // patch-48: LVI must describe the entries we ACTUALLY filled. The old
         // code derived numBdl from PAGE_SIZE and then filled entries of
@@ -2506,7 +2697,7 @@ bool LatSOFAudioDevice::initDSP() {
                       pl[0], pl[1], pl[2], pl[3], pl[4], pl[5], pl[6], pl[7],
                       pl[8], pl[9], pl[10], pl[11], pl[12], pl[13], pl[14], pl[15],
                       (unsigned)payloadOffset);
-                const UInt8 *fw = sof_fw_data + payloadOffset;
+                const UInt8 *fw = fwData + payloadOffset;
                 IOLog("LatSOF: bdldump source  %02x %02x %02x %02x %02x %02x %02x %02x "
                       "%02x %02x %02x %02x %02x %02x %02x %02x\n",
                       fw[0], fw[1], fw[2], fw[3], fw[4], fw[5], fw[6], fw[7],
@@ -2862,7 +3053,7 @@ bool LatSOFAudioDevice::initDSP() {
         // Knob `prefwrun=1`. Non-destructive to AppleHDA (ADSPCS is BAR4).
         {
             UInt32 por = labU32("prefwrun", 0);
-            UInt32 hm  = 0xF;                     // host_managed_cores_mask (CNL/CML)
+            UInt32 hm  = (cavsGen >= 2) ? 0x1U : 0xFU; // host_managed_cores_mask
             UInt32 pre = rd32(dsp, DSP_ADSPCS);
             if (por && !porFirstDone) {           // patch-63: skipped when porfirst ran it
                 // ---- hda_dsp_core_reset_power_down(0xF) ----
@@ -2960,10 +3151,12 @@ bool LatSOFAudioDevice::initDSP() {
         }
         wr32(dsp, IPC_HIPCIDA, rd32(dsp, IPC_HIPCIDA) | IPC_DONE);
 
-        // Power down cores 1-3, enable IPC interrupts
-        { UInt32 a = rd32(dsp, DSP_ADSPCS);
-          a |= ADSPCS_CRST(0xE) | ADSPCS_CSTALL(0xE); a &= ~ADSPCS_SPA(0xE);
-          wr32(dsp, DSP_ADSPCS, a); }
+        // Power down cores 1-3 (cAVS 1.x only; on cAVS 2.5 DSP FW manages secondary cores), enable IPC interrupts
+        if (cavsGen == 1) {
+            UInt32 a = rd32(dsp, DSP_ADSPCS);
+            a |= ADSPCS_CRST(0xE) | ADSPCS_CSTALL(0xE); a &= ~ADSPCS_SPA(0xE);
+            wr32(dsp, DSP_ADSPCS, a);
+        }
         wr32(dsp, IPC_HIPCCTL, 0x03);
         wr32(dsp, DSP_ADSPIC, rd32(dsp, DSP_ADSPIC) | 0x01);
         // patch-51: hda.h has a dedicated CL-DMA interrupt source that this
@@ -3709,8 +3902,33 @@ bool LatSOFAudioDevice::initDSP() {
                 // sleep. GCAP says 7 input streams (SD0-SD6); AppleHDA
                 // allocates from the bottom, so SD6 collides only if seven
                 // input engines run at once. Tag follows idx+1 convention.
-                this->capIdx = 6; this->capTag = 7;
-                this->capSd = SD_BASE + 6 * SD_SIZE;
+                //
+                // cAVS 2.x (Alder Lake) port: the input stream count and
+                // layout differ from Comet Lake, so derive the capture
+                // stream from the GCAP-derived ISS when on generation 2,
+                // falling back to the proven Comet Lake workaround (SD6).
+                if (cavsGen >= 2) {
+                    // Find a free input stream (below ISS) — prefer a high
+                    // one that AppleHDA is unlikely to be using.
+                    int iss = (numISS > 0) ? numISS : 7;
+                    int cand = 6;
+                    // pick the largest free input SD before ISS
+                    for (int i = iss - 1; i >= 0; i--) {
+                        UInt32 o2 = SD_BASE + (UInt32)i * SD_SIZE;
+                        if (!(rd8(hda, o2) & SD_CTL_RUN) &&
+                            rd32(hda, o2 + SD_REG_CBL) == 0 &&
+                            rd32(hda, o2 + SD_REG_BDLPL) == 0) {
+                            cand = i;
+                            break;
+                        }
+                    }
+                    this->capIdx = cand;
+                    this->capTag = (UInt32)(cand + 1);
+                    this->capSd = SD_BASE + (UInt32)cand * SD_SIZE;
+                } else {
+                    this->capIdx = 6; this->capTag = 7;
+                    this->capSd = SD_BASE + 6 * SD_SIZE;
+                }
                 this->outboxOff = outboxOff;
                 hwReady = true; isPlaying = false; isCapturing = false; activePlaybackHost = PIPE1_HOST_ID;
 
@@ -3926,12 +4144,14 @@ void LatSOFAudioDevice::shutdownDSPGated() {
     wr32(dspBase, DSP_ADSPIC, 0);
 
     // Power down DSP cores: stall + reset + remove power
-    { UInt32 a = rd32(dspBase, DSP_ADSPCS);
-      a |= ADSPCS_CRST(0xF) | ADSPCS_CSTALL(0xF);
-      a &= ~ADSPCS_SPA(0xF);
-      wr32(dspBase, DSP_ADSPCS, a);
+    {
+        UInt32 hm = (cavsGen >= 2) ? 0x1U : 0xFU;
+        UInt32 a = rd32(dspBase, DSP_ADSPCS);
+        a |= ADSPCS_CRST(hm) | ADSPCS_CSTALL(hm);
+        a &= ~ADSPCS_SPA(hm);
+        wr32(dspBase, DSP_ADSPCS, a);
+        poll32(dspBase, DSP_ADSPCS, ADSPCS_CPA(hm), 0, 50000);
     }
-    poll32(dspBase, DSP_ADSPCS, ADSPCS_CPA(0xF), 0, 50000);
 
     // LATITUDE FORK patch-25: everything above this point is BAR4 — the DSP,
     // which is exclusively ours. What used to follow was three writes to

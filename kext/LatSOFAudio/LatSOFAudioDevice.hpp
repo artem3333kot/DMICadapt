@@ -123,6 +123,7 @@ private:
     volatile UInt8 *hdaBase;
     volatile UInt8 *dspBase;
     UInt32 ppCap, spibCap, mlCap;
+    UInt32 cavsGen;           // cAVS generation: 1 = cAVS 1.x (Comet Lake), 2 = cAVS 2.x (Alder Lake/Raptor Lake)
     int sIdx;                  // playback stream index
     UInt32 sTag, sd;           // playback stream tag & SD offset
     int capIdx;                // capture stream index

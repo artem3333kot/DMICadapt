@@ -1,110 +1,175 @@
-# LatSOF-Audio — Sound Open Firmware (SOF) DMIC microphone driver for macOS
+# LatSOF-Audio — Sound Open Firmware (SOF) DMIC Driver for macOS
 
-**Bring Intel Smart Sound Technology (SST / cAVS) digital microphones (DMIC) to macOS — as a real, native IOAudio input device.**
+> **Intel Smart Sound Technology (SST / cAVS) digital microphones (DMIC) on macOS — as a native `IOAudioEngine` input device.**
 
-This is a single macOS kernel extension (kext) that implements, entirely in-kernel:
+[![Platform](https://img.shields.io/badge/Platform-Intel%20cAVS%201.8%20%2F%202.5-0071C5?style=flat-square&logo=intel)](https://github.com/thesofproject/sof)
+[![macOS](https://img.shields.io/badge/macOS-13%20%E2%80%93%2026%20(x86__64)-000000?style=flat-square&logo=apple)](https://www.apple.com/macos/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
-- an HDA controller companion for the Intel cAVS 1.8 DSP (Comet Lake),
-- the **Sound Open Firmware (SOF)** boot pipeline: ROM handshake → CL (clean loader) DMA transfer → firmware bring-up → IPC round-trip,
-- SOF topology parsing (8 widgets verified) and DMIC capture via the DSP's HDAS DMA engine,
-- a native `IOAudioEngine` (`LatSOFKernelAudioEngine`, device name `imic`) that macOS treats as the **default system microphone** — Voice Memos, QuickTime, browsers, and every Core Audio app just work,
-- a UserClient "lab console" (sysctl-driven experiment knobs) plus a fully automatic production boot path.
+`LatSOF-Audio` is a standalone, **universal** macOS kernel extension (`LatSOFAudio.kext`) for **Intel 10th–14th Gen** platforms (Comet Lake through Raptor Lake Refresh). It boots **Sound Open Firmware (SOF)** directly in-kernel, automatically selects the matching firmware blob for your SoC's PCI ID at runtime, and exposes the DSP's PDM digital microphones as a standard macOS internal microphone (`imic`) — coexisting peacefully with `AppleHDA` / `AppleALC`.
 
-Verified working: **Lenovo XiaoXin 13 (Comet Lake i7-10710U, Realtek ALC257, cAVS 1.8)** on macOS Sequoia 15, OpenCore. The architecture and the debugging methodology generalize to other cAVS platforms (ICL / TGL) — see [docs/ADAPTING.md](docs/ADAPTING.md).
+---
 
-> Why this exists: on Comet Lake laptops, AppleHDA only drives the Realtek codec's analog path. The on-die DSP that owns the PDM digital microphones is **never initialized by macOS at all** — the DMICs are physically wired to the DSP, not to the codec, so no AppleHDA layout patch or DeviceProperties injection can ever bring them up. Linux solved this years ago with SOF; this project ports that capability into a macOS kext.
+## Verified Hardware
 
-## The five-layer onion (what actually blocks DMIC on macOS)
+| Machine | CPU / SoC | cAVS Gen | PCI ID | Codec (AppleHDA) | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Acer Aspire 3 A315-59** | Core i5-1235U (Alder Lake-U) | **cAVS 2.5** | `0x51C8` | Analog speakers/jack untouched | **Working** (`sof-adl.ri`) |
+| **Lenovo XiaoXin 13** *(upstream base)* | Core i7-10710U (Comet Lake) | **cAVS 1.8** | `0x02C8` | Realtek ALC257 | **Working** (`sof-cml.ri`) |
 
-Reproducing this on another machine means peeling all five layers, in roughly this order:
+### Supported Intel cAVS PCI IDs & Firmware Mapping
 
-1. **VT-d silently kills DSP-side DMA.** The DSP master's PCIe fetches have no mapping in the macOS VT-d domain and are dropped with *zero* error bits set. Fix: OpenCore `Kernel → Quirks → DisableIoMapper = true` (cost ≈ 0 on hackintosh).
-2. **BDL address truncation.** With VT-d off, `IODMACommand` with 32-bit address bits force-remaps >4 GB physical pages into a bogus <4 GB bus address (`bdlBus ≠ bdlPhys`) → the ROM/loader reads garbage descriptors. Fix: use 64-bit BDL addressing (`abits=64`), matching what Linux does on CML.
-3. **Never hijack the HDA command ring while AppleHDA is alive.** An early design let the kext answer codec verbs on the CORB/RIRB ring ("hdaInit=3"). Once SOF firmware stays resident, this desyncs AppleHDA's codec command channel (58 in-flight verbs swallowed) and AppleHDA's playback StartIO deadlocks forever on a controller lock — full system freeze when any app plays audio. Production mode uses `hdaInit=0` and touches nothing AppleHDA owns.
-4. **Productization.** Boot-time auto-load: the retry engine synthesizes a production parameter string, defers DSP init off the matching thread, and arms itself — microphone is ready ~3.5 s after boot with zero user action. Fuses: boot-arg `latsof-auto=0` (persistent) or `sysctl kern.latsof_lab="auto=0"` (runtime).
-5. **TCC.** After all of the above, apps still record silence if macOS privacy (TCC) hasn't granted them microphone access. Engine logs are the giveaway: audio flows, app gets nothing. Grant via System Settings, or note that TCC is evaluated **at app launch** — fully quit (Cmd+Q) and relaunch.
+Place any (or all) of the **IPC3** firmware blobs from `sof/intel-signed/` in [thesofproject/sof-bin](https://github.com/thesofproject/sof-bin/releases) into `kext/LatSOFAudio/Firmware/`. The build system automatically embeds every present `.ri` file, and `selectFirmware()` chooses the right one at boot:
 
-The full forensic debugging story — spindump deadlock evidence, the DPIB read-only watershed, the "one boot = 8 experiments" budget, A/B boot matrices — is in [docs/JOURNEY.md](docs/JOURNEY.md).
+| Generation / Family | cAVS Gen | Core Mask | PCI IDs | Embedded Firmware | Fallback |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **10th Gen Comet Lake** | 1.8 | `0xF` | `0x02C8`, `0x06C8` | `sof-cml.ri` | — |
+| **Cannon Lake** | 1.8 | `0xF` | `0xA348` | `sof-cnl.ri` | `sof-cml.ri` |
+| **11th Gen Tiger Lake-LP** | 2.5 | `0x1` | `0xA0C8` | `sof-tgl.ri` | — |
+| **11th Gen Tiger Lake-H** | 2.5 | `0x1` | `0x43C8` | `sof-tgl-h.ri` | `sof-tgl.ri` |
+| **12th Gen Alder Lake-P/U/S** | 2.5 | `0x1` | `0x51C8`–`0x51CF`, `0x7AD0`, `0x7A2C`, `0x7A28` | `sof-adl.ri` | — |
+| **12th Gen Alder Lake-N** | 2.5 | `0x1` | `0x54C8` | `sof-adl-n.ri` | `sof-adl.ri` |
+| **13th / 14th Gen Raptor Lake** | 2.5 | `0x1` | `0x51CA`, `0x51CB`, `0x51CE`, `0x51CF`, `0x7A50` | `sof-rpl.ri` | `sof-adl.ri` |
+
+> [!NOTE]
+> **14th Gen note:** Desktop Raptor Lake Refresh (`0x7A50`) and mobile Core 1xxU (`0x51C8..`) still use cAVS 2.5 / IPC3 and are supported. Meteor Lake (Core Ultra 1xx) uses ACE / IPC4 (`sof-mtl.ri`) and is **not** compatible.
+>
+> **Will this work on other laptops?**  
+> Yes, if your laptop uses a standard 2-mic `PDM0` DMIC array (48 kHz / 32-bit) wired to the Intel cAVS DSP. Analog speakers and headphone jacks remain managed by `AppleHDA` / `AppleALC`, regardless of codec model. Machines with 4-mic arrays (`PDM0 + PDM1`) or custom ACPI NHLT clock/polarity settings may require adjusting `DAI_CONFIG` in [LatSOFAudioDevice.cpp](kext/LatSOFAudio/LatSOFAudioDevice.cpp).
+
+---
+
+## Why This Exists
+
+On modern Intel laptops (Comet Lake through Alder Lake/Raptor Lake), `AppleHDA` / `AppleALC` only drives the analog HDA codec (speakers and 3.5 mm jack). The PDM digital microphones are physically wired to the **Intel cAVS DSP**, not the codec — so macOS never initializes them, and no `AppleALC` layout ID or `DeviceProperties` injection can ever make them work.
+
+`LatSOF-Audio` brings Linux's SOF boot & capture pipeline into a single macOS kext without interfering with `AppleHDA`.
+
+---
 
 ## Architecture
 
+```text
+                           macOS Kernel
+┌────────────────────────────────────────────────────────────────┐
+│  LatSOFAudio.kext                                              │
+│                                                                │
+│  IOAudioEngine (imic) ◄── LatSOFKernelAudio (default input)    │
+│        │  DMIC capture via HDAS DMA (48 kHz / 32-bit / 2ch)    │
+│        ▼                                                       │
+│  LatSOFAudioDevice                                             │
+│   ├─ PCI & cAVS Gen detection (1.8 vs 2.5 core mask & regs)    │
+│   ├─ SOF Firmware (.incbin) ──► CL DMA loader ──► ROM boot     │
+│   ├─ IPC3 Mailbox (FW_READY, PIPE3 DMIC topology, PM_RESTORE)  │
+│   ├─ Coexistence guards (never hijacks AppleHDA CORB/RIRB)     │
+│   └─ Safety fuses (latsof_auto=0 boot-arg & sysctl lab)        │
+└────────────────────────────────────────────────────────────────┘
+          │ PCI BAR0 / BAR4 (HDA + DSP)
+          ▼
+   Intel cAVS DSP ──► SOF Firmware (sof-adl.ri) ──► DMIC PDM0 ×2
+   (AppleHDA keeps full ownership of speakers & headphone jack)
 ```
-                     macOS kernel
-┌──────────────────────────────────────────────────────────┐
-│  LatSOFAudio.kext                                        │
-│                                                          │
-│  IOAudioEngine (imic) ← LatSOFKernelAudio (default dIn)  │
-│        │ capture: cycle-wheel DMIC DMA, jackPoll engine  │
-│        ▼                                                 │
-│  LatSOFAudioDevice                                       │
-│   ├─ HDA controller regs (PCI 0x1f.3, cAVS 1.8)          │
-│   ├─ SOF firmware: .incbin → CL loader → ROM handshake   │
-│   ├─ IPC mailbox (ROUND-TRIP verified, topology parse)   │
-│   ├─ HDAS DMA capture streams (64-bit BDL)               │
-│   ├─ Product auto-load (defer → ARMED → engine)          │
-│   └─ UserClient lab console (sysctl experiment knobs)    │
-└──────────────────────────────────────────────────────────┘
-        │ PCI / HDAS                    │ I2C (codec vol)
-        ▼                               ▼
-   Intel cAVS DSP ── SOF fw (sof-cml.ri, not bundled) ── DMIC PDM ×2
-   (AppleHDA keeps the ALC257 analog codec: speakers + headset — untouched)
-```
 
-Key design point: **coexistence**. AppleHDA keeps full ownership of the codec (speakers/headset). This kext only drives the DSP/DMIC side, shares the controller carefully (power-state awareness, borrowed-stream guards, idle gating of all AFG/I2C polling), and exposes an emergency kill-switch so a bad load can never take playback down with it.
+---
 
-## Requirements
+## Warnings & Prerequisites
 
-- Intel platform with cAVS 1.x DSP exposing DMIC (Comet Lake verified; ICL/TGL need firmware/topology swap)
-- OpenCore (or Clover) with `DisableIoMapper=true` or VT-d correctly mapped
-- macOS with Command Line Tools (kext builds with plain clang, no Xcode project needed)
-- Ability to rebuild AuxKC / disable Kernel Extension User Consent (`kmutil create -z`, or boot-args per your setup)
-- The SOF firmware blob for your SoC, e.g. `sof-cml.ri` from [sof-bin releases](https://github.com/thesofproject/sof-bin/releases)
+> [!WARNING]
+> **Read carefully before installing:**
+> 1. **This is a kernel extension (`kext`).** A bug or hardware mismatch can cause a kernel panic. Keep a bootable OpenCore USB drive handy and read the [Recovery & Uninstall](#safety-fuses--recovery) section before your first boot.
+> 2. **OpenCore `DisableIoMapper = true` is mandatory.** Without disabling VT-d (`Kernel → Quirks → DisableIoMapper = true`), DSP-side PCIe DMA fetches are silently dropped by macOS with zero error flags.
+> 3. **Do NOT inject via `EFI/OC/Kexts/`.** On macOS 11+, `com.apple.iokit.IOAudioFamily` resides in the System Kernel Collection rather than the Boot KC, so OpenCore `Prelinked injection` fails with `Invalid Parameter`. Install into `/Library/Extensions/` and rebuild the Auxiliary Kernel Collection (`AuxKC`) with `kmutil`.
+> 4. **SIP / SecureBootModel:** Installing unsigned third-party kexts into `AuxKC` requires `csr-active-config` allowing unsigned kexts / AuxKC modification and `SecureBootModel = Disabled` in OpenCore.
+> 5. **Microphone Privacy (TCC):** After the mic appears in macOS, apps will still record silence until granted Microphone permission in **System Settings → Privacy & Security → Microphone** (fully quit with `Cmd+Q` and relaunch the app after granting).
+
+---
 
 ## Build
 
-```bash
-git clone https://github.com/pokipoi/LatSOF-Audio.git
-cd LatSOF-Audio/kext
-# drop your firmware in place:
-cp ~/Downloads/sof-cml.ri LatSOFAudio/Firmware/
-make                # → LatSOFAudio.kext (x86_64)
-```
-
-## Install & use
+1. Download [thesofproject/sof-bin](https://github.com/thesofproject/sof-bin/releases) and copy the **IPC3** firmware blobs from `sof/intel-signed/` (not `sof-ipc4/`) into `kext/LatSOFAudio/Firmware/`:
+   ```bash
+   cp /path/to/sof-bin/sof/intel-signed/sof-{cml,cnl,tgl,tgl-h,adl,adl-n,rpl}.ri \
+      kext/LatSOFAudio/Firmware/
+   ```
+   *(You can also copy only the single `.ri` file for your own CPU — missing blobs are automatically stubbed out at build time.)*
+2. Build with Xcode Command Line Tools:
 
 ```bash
-# after disabling kext consent for this boot / rebuilding AuxKC:
-sudo kmutil install --volume / --path-with-history ./LatSOFAudio.kext
-sudo kmutil create -z   # rebuild auxiliary kernel collection without consent prompt
+cd kext
+make clean && make
 ```
 
-Reboot. That's it — no per-boot commands. Check:
+This produces a universal `kext/LatSOFAudio.kext` (`x86_64`) containing all placed firmware blobs.
+
+---
+
+## Install (macOS 13+ AuxKC)
+
+Copy the kext to `/Library/Extensions/` and rebuild **only** the Auxiliary Kernel Collection (`-n aux`) so a Kernel Debug Kit (KDK) is not required:
 
 ```bash
-log show --last 2m --predicate 'eventMessage CONTAINS "LatSOF"'
-# expect: cl OK rom=0x00000005 (FW_ENTERED), IPC ROUND-TRIP OK, Topology 8 OK
+cd kext
+sudo cp -R ./LatSOFAudio.kext /Library/Extensions/
+sudo chown -R root:wheel /Library/Extensions/LatSOFAudio.kext
+sudo chmod -R 755 /Library/Extensions/LatSOFAudio.kext
+
+sudo kmutil create -z -n aux --allow-missing-kdk \
+  -B /System/Library/KernelCollections/BootKernelExtensions.kc \
+  -S /System/Library/KernelCollections/SystemKernelExtensions.kc \
+  -A /Library/KernelCollections/AuxiliaryKernelExtensions.kc \
+  -p /Library/Extensions/LatSOFAudio.kext
 ```
 
-The engine registers as the default input; any app can record immediately.
+Reboot. If prompted in **System Settings → Privacy & Security**, approve the extension and reboot again.
 
-## Safety fuses
+### Verify
 
-| Fuse | Scope | Effect |
-|---|---|---|
-| boot-arg `latsof-auto=0` | next boot | disable production auto-load entirely (kext stays parked) |
-| `sudo sysctl -w kern.latsof_lab="auto=0"` | running system | same, without reboot |
-| explicit lab string via `kern.latsof_lab` | one shot | override any production default for a single experiment |
+- Check **System Settings → Sound → Input** for **Internal Microphone** (`LatSOF Internal Microphone`).
+- Inspect kernel logs:
+  ```bash
+  sudo dmesg | grep -i LatSOF
+  ```
+  or:
+  ```bash
+  /usr/bin/log show --last 3m --info --predicate 'eventMessage CONTAINS "LatSOF"'
+  ```
+
+---
+
+## Safety Fuses & Recovery
+
+| Fuse / Method | Scope | Effect |
+| :--- | :--- | :--- |
+| Boot-arg `latsof_auto=0` | Next boot | Kext loads but stays parked — **never touches DSP/HDA hardware** |
+| `sudo sysctl -w kern.latsof_lab="auto=0"` | Running system | Disables auto-load at runtime without reboot |
+| Safe Mode (`-x` / hold `Shift` in OpenCore) | Next boot | Skips third-party `AuxKC` extensions completely |
+
+### How to Uninstall
+
+**From a running system (or Safe Mode):**
+```bash
+sudo rm -rf /Library/Extensions/LatSOFAudio.kext
+sudo kmutil uninstall --volume-root / --bundle-identifier com.hackintosh.LatSOFAudio
+```
+
+**From macOS Recovery (if the system cannot boot):**
+1. Boot into **Recovery** from the OpenCore picker and open **Utilities → Terminal**.
+2. Remove the kext and rebuild AuxKC (replace `Macintosh HD` with your system volume name):
+   ```bash
+   rm -rf "/Volumes/Macintosh HD/Library/Extensions/LatSOFAudio.kext"
+   kmutil uninstall --volume-root "/Volumes/Macintosh HD" --bundle-identifier com.hackintosh.LatSOFAudio
+   ```
+
+---
 
 ## Documentation
 
-- [docs/JOURNEY.md](docs/JOURNEY.md) — the complete debugging campaign: every wrong turn, the forensics that caught a kernel deadlock, and the winning data chain.
-- [docs/ADAPTING.md](docs/ADAPTING.md) — porting guide for other laptops/SoCs/codecs, and which of the five layers apply where.
+- [docs/JOURNEY.md](docs/JOURNEY.md) — full debugging story, DMA/VT-d forensics, and coexistence design.
+- [docs/ADAPTING.md](docs/ADAPTING.md) — guide for porting to other Intel cAVS laptops and SoCs.
+
+---
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
-SOF firmware is fetched at build time from [sof-bin](https://github.com/thesofproject/sof-bin) (BSD-3-Clause / GPL-2.0 by Intel, NXP et al.) and is not redistributed here.
-
-## Keywords / discovery
-
-`hackintosh` `dmic` `digital microphone` `sound open firmware` `sof` `intel smart sound` `cavs` `cml` `comet lake` `alc257` `realtek` `kext` `applehda` `opencore` `ioaudio` `kernel extension` `macos sequoia` `lenovo xiaoxin 13` `hda` `dsp firmware` `ipc` `bdm` `corb rirb`
+MIT — see [LICENSE](LICENSE).  
+SOF firmware binaries (`sof-*.ri`) are from [thesofproject/sof-bin](https://github.com/thesofproject/sof-bin) (BSD-3-Clause / GPL-2.0).

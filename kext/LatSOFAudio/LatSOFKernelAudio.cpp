@@ -49,7 +49,7 @@ bool LatSOFKernelAudioDevice::initHardware(IOService *provider) {
 
     setDeviceName("LatSOF Internal Microphone");
     setDeviceShortName("LatSOF Mic");
-    setManufacturerName("Dell Latitude 3410");
+    setManufacturerName("Acer Aspire 3 A315-59");
     setDeviceModelName("LatSOF Internal Microphone");
     // Built-in transport, and see createControls(): CoreSpeech routes a
     // 'bltn' device only if its input-scope data source reads 'imic'. The

@@ -58,10 +58,22 @@ SRCDIR = $(KEXT_NAME)
 SRCS = $(SRCDIR)/LatSOFAudioDevice.cpp $(SRCDIR)/LatSOFKernelAudio.cpp
 OBJS = $(SRCS:.cpp=.o) $(SRCDIR)/sof_firmware_embed.o
 
+# Auto-detect all SOF firmware blobs present in $(SRCDIR)/Firmware/
+FW_DIR = $(SRCDIR)/Firmware
+FW_FILES = $(wildcard $(FW_DIR)/*.ri)
+FW_DEFS = \
+	$(if $(wildcard $(FW_DIR)/sof-cml.ri),-DHAS_FW_CML=1) \
+	$(if $(wildcard $(FW_DIR)/sof-cnl.ri),-DHAS_FW_CNL=1) \
+	$(if $(wildcard $(FW_DIR)/sof-tgl.ri),-DHAS_FW_TGL=1) \
+	$(if $(wildcard $(FW_DIR)/sof-tgl-h.ri),-DHAS_FW_TGL_H=1) \
+	$(if $(wildcard $(FW_DIR)/sof-adl.ri),-DHAS_FW_ADL=1) \
+	$(if $(wildcard $(FW_DIR)/sof-adl-n.ri),-DHAS_FW_ADL_N=1) \
+	$(if $(wildcard $(FW_DIR)/sof-rpl.ri),-DHAS_FW_RPL=1)
+
 # Build targets
 all: $(KEXT_BUNDLE)
 
-$(KEXT_BUNDLE): $(OBJS)
+$(KEXT_BUNDLE): $(OBJS) $(SRCDIR)/Info.plist
 	@echo "=== Linking $(KEXT_NAME) ==="
 	mkdir -p $(KEXT_BUNDLE)/Contents/MacOS
 	$(CXX) $(LDFLAGS) -o $(KEXT_BUNDLE)/Contents/MacOS/$(KEXT_NAME) $(OBJS)
@@ -72,9 +84,9 @@ $(KEXT_BUNDLE): $(OBJS)
 	@echo "=== Compiling $< ==="
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(SRCDIR)/sof_firmware_embed.o: $(SRCDIR)/sof_firmware_embed.s $(SRCDIR)/Firmware/sof-cml.ri
-	@echo "=== Embedding firmware ==="
-	$(AS) $(ASFLAGS) -c $< -o $@
+$(SRCDIR)/sof_firmware_embed.o: $(SRCDIR)/sof_firmware_embed.s $(FW_FILES)
+	@echo "=== Embedding firmware ($(notdir $(FW_FILES))) ==="
+	$(AS) $(ASFLAGS) $(FW_DEFS) -x assembler-with-cpp -c $< -o $@
 
 clean:
 	rm -rf $(KEXT_BUNDLE) $(OBJS)
