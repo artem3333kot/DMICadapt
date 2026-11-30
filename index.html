@@ -1,0 +1,2469 @@
+<!DOCTYPE html>
+<html lang="ru" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LatSOF-Audio Studio — Custom Kext Builder & Universal Downloader</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
+  <style>
+    :root {
+      --bg-0: #05070e;
+      --bg-1: #0b1020;
+      --glass: rgba(16, 23, 44, 0.58);
+      --glass-hover: rgba(24, 34, 64, 0.72);
+      --border: rgba(255, 255, 255, 0.09);
+      --border-glow: rgba(56, 189, 248, 0.45);
+      --text-0: #f8fafc;
+      --text-1: #94a3b8;
+      --text-2: #64748b;
+      --cyan: #38bdf8;
+      --violet: #a855f7;
+      --emerald: #10b981;
+      --amber: #f59e0b;
+      --rose: #f43f5e;
+      --grad-main: linear-gradient(135deg, #38bdf8 0%, #818cf8 45%, #c084fc 100%);
+      --grad-emerald: linear-gradient(135deg, #10b981 0%, #06b6d4 100%);
+      --radius-lg: 22px;
+      --radius-md: 14px;
+      --radius-sm: 10px;
+      --shadow-glow: 0 20px 60px -15px rgba(56, 189, 248, 0.25);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg-0);
+      color: var(--text-0);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      min-height: 100vh;
+      overflow-x: hidden;
+      background:
+        radial-gradient(circle at 12% 15%, rgba(56, 189, 248, 0.14), transparent 36%),
+        radial-gradient(circle at 88% 20%, rgba(168, 85, 247, 0.14), transparent 38%),
+        radial-gradient(circle at 50% 85%, rgba(16, 185, 129, 0.10), transparent 45%),
+        var(--bg-0);
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: var(--bg-0); }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 99px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(56, 189, 248, 0.5); }
+
+    /* Background Canvas & Orbs */
+    #dsp-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 0;
+      pointer-events: none;
+      opacity: 0.7;
+    }
+
+    .aurora-orb {
+      position: fixed;
+      border-radius: 50%;
+      filter: blur(90px);
+      pointer-events: none;
+      z-index: 0;
+      animation: floatOrb 18s ease-in-out infinite alternate;
+    }
+    .orb-1 { width: 420px; height: 420px; top: -100px; left: -100px; background: rgba(56, 189, 248, 0.16); }
+    .orb-2 { width: 480px; height: 480px; bottom: -140px; right: -120px; background: rgba(168, 85, 247, 0.16); animation-delay: -6s; }
+    .orb-3 { width: 320px; height: 320px; top: 45%; left: 50%; background: rgba(16, 185, 129, 0.1); animation-delay: -11s; }
+
+    @keyframes floatOrb {
+      0% { transform: translate(0, 0) scale(1); }
+      50% { transform: translate(40px, -30px) scale(1.08); }
+      100% { transform: translate(-30px, 40px) scale(0.95); }
+    }
+
+    /* Layout */
+    .container {
+      position: relative;
+      z-index: 2;
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Navbar */
+    .navbar {
+      position: sticky;
+      top: 14px;
+      z-index: 50;
+      margin: 14px auto 0;
+      max-width: 1240px;
+      padding: 0 24px;
+    }
+
+    .nav-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 12px 20px;
+      background: rgba(10, 15, 30, 0.72);
+      backdrop-filter: blur(20px) saturate(160%);
+      -webkit-backdrop-filter: blur(20px) saturate(160%);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: var(--text-0);
+      font-weight: 800;
+      font-size: 1.05rem;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: var(--grad-main);
+      display: grid;
+      place-items: center;
+      box-shadow: 0 0 24px rgba(56, 189, 248, 0.45);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .brand-icon svg {
+      width: 20px;
+      height: 20px;
+      color: #05070e;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+    }
+
+    .nav-links a {
+      color: var(--text-1);
+      text-decoration: none;
+      font-size: 0.9rem;
+      font-weight: 500;
+      transition: color 0.2s ease;
+    }
+
+    .nav-links a:hover {
+      color: var(--text-0);
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .repo-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      color: var(--text-1);
+      font-size: 0.8rem;
+      font-weight: 600;
+      text-decoration: none;
+      transition: all 0.25s ease;
+    }
+
+    .repo-pill:hover {
+      border-color: var(--cyan);
+      color: var(--text-0);
+      background: rgba(56, 189, 248, 0.1);
+    }
+
+    .pulse-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 10px var(--emerald);
+      animation: pulseDot 2s infinite;
+    }
+
+    @keyframes pulseDot {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.45); opacity: 0.6; }
+    }
+
+    .lang-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      border-radius: 12px;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      color: var(--text-0);
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.25s ease;
+    }
+
+    .lang-btn:hover {
+      background: rgba(56, 189, 248, 0.22);
+      transform: translateY(-1px);
+    }
+
+    /* Glass Cards & Spotlight */
+    .glass-card {
+      position: relative;
+      background: var(--glass);
+      backdrop-filter: blur(18px) saturate(140%);
+      -webkit-backdrop-filter: blur(18px) saturate(140%);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      transition: transform 0.35s cubic-bezier(.22,1,.36,1), border-color 0.35s ease, box-shadow 0.35s ease;
+    }
+
+    .glass-card::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(500px circle at var(--mx, 50%) var(--my, 50%), rgba(56, 189, 248, 0.10), transparent 45%);
+      opacity: 0;
+      transition: opacity 0.35s ease;
+      pointer-events: none;
+    }
+
+    .glass-card:hover::before { opacity: 1; }
+    .glass-card:hover {
+      border-color: rgba(255, 255, 255, 0.18);
+      box-shadow: var(--shadow-glow);
+    }
+
+    /* Hero Section */
+    .hero {
+      padding: 64px 0 42px;
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 36px;
+      align-items: center;
+    }
+
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 99px;
+      background: rgba(56, 189, 248, 0.1);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      color: var(--cyan);
+      font-size: 0.8rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      margin-bottom: 18px;
+    }
+
+    .hero h1 {
+      font-size: clamp(2.2rem, 4.4vw, 3.6rem);
+      font-weight: 900;
+      line-height: 1.08;
+      letter-spacing: -0.035em;
+      margin-bottom: 18px;
+    }
+
+    .gradient-text {
+      background: var(--grad-main);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .hero p {
+      color: var(--text-1);
+      font-size: 1.07rem;
+      line-height: 1.65;
+      margin-bottom: 28px;
+      max-width: 600px;
+    }
+
+    .hero-cta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 14px 24px;
+      border-radius: 14px;
+      font-weight: 700;
+      font-size: 0.95rem;
+      cursor: pointer;
+      text-decoration: none;
+      border: none;
+      transition: all 0.28s cubic-bezier(.22,1,.36,1);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .btn-primary {
+      background: var(--grad-main);
+      color: #05070e;
+      box-shadow: 0 10px 30px -8px rgba(56, 189, 248, 0.55);
+    }
+
+    .btn-primary:hover {
+      transform: translateY(-2px) scale(1.01);
+      box-shadow: 0 16px 36px -6px rgba(56, 189, 248, 0.7);
+    }
+
+    .btn-emerald {
+      background: var(--grad-emerald);
+      color: #04120d;
+      box-shadow: 0 10px 30px -8px rgba(16, 185, 129, 0.5);
+    }
+
+    .btn-emerald:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 16px 36px -6px rgba(16, 185, 129, 0.65);
+    }
+
+    .btn-ghost {
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text-0);
+      border: 1px solid var(--border);
+    }
+
+    .btn-ghost:hover {
+      background: rgba(255, 255, 255, 0.1);
+      border-color: rgba(255, 255, 255, 0.22);
+      transform: translateY(-2px);
+    }
+
+    /* Hero macOS Audio Widget */
+    .macos-widget {
+      padding: 22px;
+      transform: perspective(1000px) rotateY(-4deg) rotateX(2deg);
+      transition: transform 0.5s ease;
+    }
+    .macos-widget:hover {
+      transform: perspective(1000px) rotateY(0deg) rotateX(0deg);
+    }
+
+    .win-dots {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+
+    .dots-group {
+      display: flex;
+      gap: 7px;
+    }
+    .dot { width: 11px; height: 11px; border-radius: 50%; }
+    .dot-r { background: #ff5f56; }
+    .dot-y { background: #ffbd2e; }
+    .dot-g { background: #27c93f; }
+
+    .win-title {
+      font-size: 0.78rem;
+      color: var(--text-2);
+      font-weight: 600;
+    }
+
+    .audio-device-box {
+      background: rgba(5, 7, 14, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      border-radius: 16px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+
+    .device-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .mic-badge {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .mic-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: var(--emerald);
+      display: grid;
+      place-items: center;
+    }
+
+    .status-chip {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.72rem;
+      padding: 4px 10px;
+      border-radius: 99px;
+      background: rgba(16, 185, 129, 0.14);
+      color: var(--emerald);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+    }
+
+    .eq-bars {
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+      height: 34px;
+      padding: 4px 0;
+    }
+
+    .eq-bar {
+      flex: 1;
+      border-radius: 4px;
+      background: linear-gradient(to top, #38bdf8, #a855f7);
+      animation: eqAnim 1.1s ease-in-out infinite alternate;
+    }
+
+    @keyframes eqAnim {
+      0% { height: 20%; opacity: 0.45; }
+      100% { height: 95%; opacity: 1; }
+    }
+
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+
+    .tele-item {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 12px;
+      padding: 10px;
+      text-align: center;
+    }
+
+    .tele-label {
+      font-size: 0.7rem;
+      color: var(--text-2);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 4px;
+    }
+
+    .tele-val {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--cyan);
+    }
+
+    /* Section Headings */
+    .section {
+      padding: 36px 0;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+
+    .section-head h2 {
+      font-size: clamp(1.5rem, 2.5vw, 2.15rem);
+      font-weight: 800;
+      letter-spacing: -0.025em;
+    }
+
+    .section-head p {
+      color: var(--text-1);
+      font-size: 0.95rem;
+      max-width: 620px;
+    }
+
+    /* GitHub Live Sync Bar */
+    .repo-bar {
+      padding: 18px 22px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 28px;
+    }
+
+    .repo-stats {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .stat-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      font-size: 0.82rem;
+      font-family: 'JetBrains Mono', monospace;
+      color: var(--text-1);
+    }
+
+    /* Builder Studio Grid */
+    .studio-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 0.95fr;
+      gap: 24px;
+      align-items: start;
+    }
+
+    .builder-panel {
+      padding: 26px;
+    }
+
+    .step-block {
+      margin-bottom: 26px;
+      padding-bottom: 22px;
+      border-bottom: 1px solid var(--border);
+    }
+    .step-block:last-child {
+      margin-bottom: 0;
+      padding-bottom: 0;
+      border-bottom: none;
+    }
+
+    .step-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 1rem;
+      font-weight: 700;
+      margin-bottom: 14px;
+    }
+
+    .step-num {
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      background: var(--grad-main);
+      color: #05070e;
+      font-size: 0.82rem;
+      font-weight: 800;
+      display: grid;
+      place-items: center;
+    }
+
+    /* Controls */
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 14px;
+    }
+
+    .field label {
+      display: block;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text-1);
+      margin-bottom: 6px;
+    }
+
+    .input, .select {
+      width: 100%;
+      padding: 11px 14px;
+      border-radius: 12px;
+      background: rgba(5, 7, 14, 0.72);
+      border: 1px solid var(--border);
+      color: var(--text-0);
+      font-family: inherit;
+      font-size: 0.9rem;
+      outline: none;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .input:focus, .select:focus {
+      border-color: var(--cyan);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.15);
+    }
+
+    .mono { font-family: 'JetBrains Mono', monospace; }
+
+    /* Chip Selector */
+    .chip-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .chip {
+      padding: 8px 13px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      color: var(--text-1);
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .chip:hover {
+      border-color: rgba(56, 189, 248, 0.45);
+      color: var(--text-0);
+    }
+
+    .chip.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: var(--cyan);
+      color: var(--cyan);
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.2);
+    }
+
+    /* Toggle Switches */
+    .toggles-list {
+      display: grid;
+      gap: 10px;
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border);
+      cursor: pointer;
+    }
+
+    .toggle-info strong {
+      display: block;
+      font-size: 0.88rem;
+      margin-bottom: 2px;
+    }
+    .toggle-info span {
+      font-size: 0.77rem;
+      color: var(--text-2);
+    }
+
+    .switch {
+      position: relative;
+      width: 44px;
+      height: 24px;
+      flex-shrink: 0;
+    }
+
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute;
+      inset: 0;
+      border-radius: 99px;
+      background: rgba(148, 163, 184, 0.25);
+      transition: 0.25s;
+    }
+    .slider::before {
+      content: "";
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      left: 3px;
+      top: 3px;
+      border-radius: 50%;
+      background: #fff;
+      transition: 0.25s;
+    }
+    .switch input:checked + .slider {
+      background: var(--cyan);
+    }
+    .switch input:checked + .slider::before {
+      transform: translateX(20px);
+    }
+
+    /* Dropzone */
+    .dropzone {
+      border: 1.5px dashed rgba(56, 189, 248, 0.35);
+      border-radius: 14px;
+      padding: 18px;
+      text-align: center;
+      background: rgba(56, 189, 248, 0.04);
+      cursor: pointer;
+      transition: all 0.25s ease;
+    }
+
+    .dropzone:hover, .dropzone.dragover {
+      background: rgba(56, 189, 248, 0.12);
+      border-color: var(--cyan);
+    }
+
+    .dropzone p {
+      font-size: 0.85rem;
+      color: var(--text-1);
+      margin-top: 6px;
+    }
+
+    /* Output / Console Panel */
+    .preview-panel {
+      padding: 24px;
+      position: sticky;
+      top: 90px;
+    }
+
+    .code-tabs {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 12px;
+      background: rgba(5, 7, 14, 0.6);
+      padding: 5px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+    }
+
+    .code-tab {
+      flex: 1;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: none;
+      background: transparent;
+      color: var(--text-1);
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .code-tab.active {
+      background: rgba(56, 189, 248, 0.16);
+      color: var(--cyan);
+    }
+
+    .code-box {
+      position: relative;
+      background: #04060c;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 14px;
+      padding: 14px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.77rem;
+      line-height: 1.55;
+      color: #cbd5e1;
+      max-height: 290px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin-bottom: 16px;
+    }
+
+    .copy-mini {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      padding: 5px 10px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid var(--border);
+      color: var(--text-0);
+      font-size: 0.72rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .copy-mini:hover { background: rgba(56, 189, 248, 0.25); }
+
+    .build-log {
+      background: rgba(4, 6, 12, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 14px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.75rem;
+      color: var(--emerald);
+      height: 135px;
+      overflow-y: auto;
+      margin-bottom: 16px;
+    }
+
+    .build-log .log-line { margin-bottom: 4px; }
+    .build-log .log-warn { color: var(--amber); }
+    .build-log .log-info { color: var(--cyan); }
+
+    .progress-wrap {
+      height: 6px;
+      background: rgba(255, 255, 255, 0.07);
+      border-radius: 99px;
+      overflow: hidden;
+      margin-bottom: 16px;
+    }
+
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: var(--grad-main);
+      transition: width 0.35s ease;
+    }
+
+    /* Compatibility Table */
+    .matrix-card {
+      padding: 24px;
+    }
+
+    .table-tools {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      justify-content: space-between;
+      margin-bottom: 16px;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.86rem;
+    }
+
+    th, td {
+      padding: 12px 14px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      color: var(--text-2);
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    tr:hover td {
+      background: rgba(255, 255, 255, 0.025);
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 99px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .badge-cyan { background: rgba(56, 189, 248, 0.14); color: var(--cyan); }
+    .badge-violet { background: rgba(168, 85, 247, 0.14); color: var(--violet); }
+    .badge-emerald { background: rgba(16, 185, 129, 0.14); color: var(--emerald); }
+
+    /* Guide Cards */
+    .guide-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 20px;
+    }
+
+    .guide-card {
+      padding: 22px;
+    }
+
+    .guide-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: rgba(56, 189, 248, 0.12);
+      color: var(--cyan);
+      display: grid;
+      place-items: center;
+      margin-bottom: 14px;
+    }
+
+    .guide-card h3 {
+      font-size: 1.05rem;
+      margin-bottom: 8px;
+    }
+
+    .guide-card p {
+      font-size: 0.86rem;
+      color: var(--text-1);
+      line-height: 1.55;
+      margin-bottom: 12px;
+    }
+
+    .cmd-inline {
+      background: #04060c;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.74rem;
+      color: var(--cyan);
+      word-break: break-all;
+      cursor: pointer;
+    }
+
+    /* Language Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(3, 5, 12, 0.78);
+      backdrop-filter: blur(10px);
+      z-index: 100;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; animation: fadeIn 0.2s ease; }
+
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+    .modal-box {
+      width: 100%;
+      max-width: 720px;
+      background: #0c1224;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 22px;
+      padding: 24px;
+      box-shadow: 0 30px 90px rgba(0, 0, 0, 0.7);
+      max-height: 85vh;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .lang-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 10px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+
+    .lang-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      color: var(--text-0);
+      cursor: pointer;
+      text-align: left;
+      transition: all 0.2s ease;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+
+    .lang-item:hover {
+      border-color: var(--cyan);
+      background: rgba(56, 189, 248, 0.12);
+    }
+
+    .lang-item.active {
+      border-color: var(--emerald);
+      background: rgba(16, 185, 129, 0.16);
+    }
+
+    /* Footer */
+    footer {
+      margin-top: 48px;
+      padding: 28px 0 42px;
+      border-top: 1px solid var(--border);
+      text-align: center;
+      color: var(--text-2);
+      font-size: 0.84rem;
+    }
+
+    footer a { color: var(--cyan); text-decoration: none; }
+
+    /* Scroll reveal */
+    .reveal {
+      opacity: 0;
+      transform: translateY(22px);
+      transition: opacity 0.65s ease, transform 0.65s cubic-bezier(.22,1,.36,1);
+    }
+    .reveal.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      z-index: 120;
+      padding: 12px 18px;
+      border-radius: 14px;
+      background: rgba(12, 18, 36, 0.95);
+      border: 1px solid var(--cyan);
+      color: var(--text-0);
+      font-size: 0.86rem;
+      font-weight: 600;
+      box-shadow: 0 12px 35px rgba(0, 0, 0, 0.5);
+      transform: translateY(80px);
+      opacity: 0;
+      transition: all 0.3s ease;
+    }
+    .toast.show { transform: translateY(0); opacity: 1; }
+
+    /* Responsive */
+    @media (max-width: 980px) {
+      .hero, .studio-grid { grid-template-columns: 1fr; }
+      .guide-grid { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+      .preview-panel { position: static; }
+    }
+    @media (max-width: 600px) {
+      .form-grid { grid-template-columns: 1fr; }
+      .repo-pill span.hide-sm { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="dsp-canvas"></canvas>
+  <div class="aurora-orb orb-1"></div>
+  <div class="aurora-orb orb-2"></div>
+  <div class="aurora-orb orb-3"></div>
+
+  <!-- Navbar -->
+  <nav class="navbar">
+    <div class="nav-inner">
+      <a href="#" class="brand">
+        <div class="brand-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+            <line x1="12" x2="12" y1="19" y2="22"/>
+          </svg>
+        </div>
+        <span>LatSOF-Audio <span class="gradient-text">ADL</span></span>
+      </a>
+
+      <div class="nav-links">
+        <a href="#builder" data-i18n="navBuilder">Конфигуратор</a>
+        <a href="#matrix" data-i18n="navMatrix">Совместимость</a>
+        <a href="#guide" data-i18n="navGuide">Установка</a>
+      </div>
+
+      <div class="nav-actions">
+        <a href="https://github.com/artem3333kot/LatSOF-Audio-ADL" target="_blank" rel="noopener" class="repo-pill">
+          <span class="pulse-dot"></span>
+          <span>GitHub</span>
+          <span class="hide-sm" id="nav-stars">★ --</span>
+        </a>
+        <button class="lang-btn" id="open-lang-modal">
+          <span id="current-lang-flag">🇷🇺</span>
+          <span id="current-lang-name">Русский</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="reveal visible">
+        <div class="hero-badge">
+          <span class="pulse-dot"></span>
+          <span data-i18n="heroBadge">Intel cAVS DSP • Sound Open Firmware • macOS</span>
+        </div>
+        <h1>
+          <span data-i18n="heroTitle1">Соберите идеальный кекст</span>
+          <span class="gradient-text" data-i18n="heroTitle2">из универсальной сборки</span>
+        </h1>
+        <p data-i18n="heroSubtitle">
+          Настройте, обрежьте лишние прошивки и скачайте персональный LatSOFAudio.kext под ваш процессор Intel (Alder Lake, Raptor Lake, Tiger Lake, Comet Lake) прямо из репозитория artem3333kot/LatSOF-Audio-ADL.
+        </p>
+        <div class="hero-cta">
+          <a href="#builder" class="btn btn-primary">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+            <span data-i18n="ctaBuild">Собрать свой кекст</span>
+          </a>
+          <a href="https://github.com/artem3333kot/LatSOF-Audio-ADL/archive/refs/heads/main.zip" class="btn btn-ghost" id="hero-universal-dl">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+            <span data-i18n="ctaUniversal">Скачать универсальный ZIP</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- Animated macOS Sound Preview -->
+      <div class="glass-card macos-widget reveal visible">
+        <div class="win-dots">
+          <div class="dots-group">
+            <span class="dot dot-r"></span>
+            <span class="dot dot-y"></span>
+            <span class="dot dot-g"></span>
+          </div>
+          <span class="win-title">macOS Audio MIDI / IOAudioEngine</span>
+        </div>
+
+        <div class="audio-device-box">
+          <div class="device-row">
+            <div class="mic-badge">
+              <div class="mic-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+              </div>
+              <div>
+                <div style="font-weight:700;font-size:0.95rem;">LatSOF DMIC Capture</div>
+                <div style="font-size:0.76rem;color:var(--text-2);" id="widget-subtitle">Intel cAVS 2.5 • ADL-P (0x51C8)</div>
+              </div>
+            </div>
+            <span class="status-chip">FW_ENTERED</span>
+          </div>
+
+          <div class="eq-bars" id="eq-bars"></div>
+        </div>
+
+        <div class="telemetry-grid">
+          <div class="tele-item">
+            <div class="tele-label">Firmware</div>
+            <div class="tele-val" id="widget-fw">sof-adl.ri</div>
+          </div>
+          <div class="tele-item">
+            <div class="tele-label">IPC Pipeline</div>
+            <div class="tele-val">IPC3 OK</div>
+          </div>
+          <div class="tele-item">
+            <div class="tele-label">Topology</div>
+            <div class="tele-val">8 OK / 0 FAIL</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live GitHub Sync Status -->
+    <section class="section">
+      <div class="glass-card repo-bar reveal">
+        <div class="repo-stats">
+          <span style="font-weight:700;display:flex;align-items:center;gap:8px;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/></svg>
+            artem3333kot/LatSOF-Audio-ADL
+          </span>
+          <span class="stat-pill" id="gh-status-pill">⏳ Syncing GitHub...</span>
+          <span class="stat-pill" id="gh-files-pill">Files: --</span>
+          <span class="stat-pill" id="gh-fw-pill">Firmware blobs: --</span>
+          <span class="stat-pill" id="gh-release-pill">Release: checking...</span>
+        </div>
+        <button class="btn btn-ghost" style="padding:8px 14px;font-size:0.82rem;" id="refresh-gh-btn">
+          ↻ <span data-i18n="refreshRepo">Обновить с GitHub</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Kext Configurator & Builder Studio -->
+    <section class="section" id="builder">
+      <div class="section-head reveal">
+        <div>
+          <h2 data-i18n="builderTitle">Студия сборки кастомного кекста</h2>
+          <p data-i18n="builderDesc">Выберите ваше железо, отрежьте ненужные прошивки и получите готовый архив для вашей системы.</p>
+        </div>
+      </div>
+
+      <div class="studio-grid">
+        <!-- Left Configurator -->
+        <div class="glass-card builder-panel reveal">
+          <!-- Step 1 -->
+          <div class="step-block">
+            <div class="step-title">
+              <span class="step-num">1</span>
+              <span data-i18n="step1Title">Платформа Intel cAVS и PCI Device ID</span>
+            </div>
+
+            <div class="chip-group" id="gen-filter" style="margin-bottom:14px;">
+              <button class="chip active" data-gen="ALL">All</button>
+              <button class="chip" data-gen="ADL">Alder Lake (12th)</button>
+              <button class="chip" data-gen="RPL">Raptor Lake (13/14th)</button>
+              <button class="chip" data-gen="TGL">Tiger Lake (11th)</button>
+              <button class="chip" data-gen="CML">Comet Lake (10th)</button>
+              <button class="chip" data-gen="ICL">Ice / Jasper Lake</button>
+            </div>
+
+            <div class="form-grid">
+              <div class="field">
+                <label data-i18n="lblPlatform">Модель / Линейка CPU</label>
+                <select class="select" id="platform-select"></select>
+              </div>
+              <div class="field">
+                <label data-i18n="lblPciId">PCI Device ID (Vendor 8086)</label>
+                <input type="text" class="input mono" id="pci-input" value="0x51C88086" placeholder="0x51C88086" />
+              </div>
+              <div class="field">
+                <label data-i18n="lblFirmware">Файл прошивки SOF (.ri)</label>
+                <input type="text" class="input mono" id="fw-input" value="sof-adl.ri" />
+              </div>
+              <div class="field">
+                <label data-i18n="lblMacOS">Мин. версия macOS</label>
+                <select class="select" id="macos-select">
+                  <option value="12.0">macOS Monterey (12.0+)</option>
+                  <option value="13.0" selected>macOS Ventura (13.0+)</option>
+                  <option value="14.0">macOS Sonoma (14.0+)</option>
+                  <option value="15.0">macOS Sequoia (15.0+)</option>
+                  <option value="26.0">macOS Tahoe (26.0+)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 2 -->
+          <div class="step-block">
+            <div class="step-title">
+              <span class="step-num">2</span>
+              <span data-i18n="step2Title">Оптимизация и урезка универсального кекста</span>
+            </div>
+
+            <div class="toggles-list">
+              <label class="toggle-row">
+                <div class="toggle-info">
+                  <strong data-i18n="optTrimTitle">Удалить лишние прошивки (Slim Mode)</strong>
+                  <span data-i18n="optTrimDesc">Оставить только выбранный sof-*.ri для уменьшения размера кекста</span>
+                </div>
+                <div class="switch">
+                  <input type="checkbox" id="opt-trim" checked />
+                  <span class="slider"></span>
+                </div>
+              </label>
+
+              <label class="toggle-row">
+                <div class="toggle-info">
+                  <strong data-i18n="optPatchTitle">Патч Info.plist под точный PCI ID</strong>
+                  <span data-i18n="optPatchDesc">Ограничить IOPCIPrimaryMatch только вашим контроллером</span>
+                </div>
+                <div class="switch">
+                  <input type="checkbox" id="opt-patch-plist" checked />
+                  <span class="slider"></span>
+                </div>
+              </label>
+
+              <label class="toggle-row">
+                <div class="toggle-info">
+                  <strong data-i18n="optInstallerTitle">Добавить авто-установщик install.sh (/L/E)</strong>
+                  <span data-i18n="optInstallerDesc">Скрипт с правами, kmutil install и пересборкой AuxKC</span>
+                </div>
+                <div class="switch">
+                  <input type="checkbox" id="opt-installer" checked />
+                  <span class="slider"></span>
+                </div>
+              </label>
+
+              <label class="toggle-row">
+                <div class="toggle-info">
+                  <strong data-i18n="optOcTitle">Включить OpenCore-Quirks.plist</strong>
+                  <span data-i18n="optOcDesc">Готовый фрагмент с DisableIoMapper = true и правилами инъекции</span>
+                </div>
+                <div class="switch">
+                  <input type="checkbox" id="opt-oc" checked />
+                  <span class="slider"></span>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <!-- Step 3 -->
+          <div class="step-block">
+            <div class="step-title">
+              <span class="step-num">3</span>
+              <span data-i18n="step3Title">Источник универсального кекста</span>
+            </div>
+
+            <div class="dropzone" id="dropzone">
+              <input type="file" id="local-zip-input" accept=".zip,.kext" hidden />
+              <div style="font-weight:700;color:var(--cyan);" data-i18n="dropTitle">
+                Авто-загрузка с GitHub или перетащите локальный .zip / .kext
+              </div>
+              <p id="drop-status" data-i18n="dropDesc">
+                По умолчанию сборщик берёт файлы напрямую из artem3333kot/LatSOF-Audio-ADL. Вы также можете загрузить свой архив.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Output & Build Console -->
+        <div class="glass-card preview-panel reveal">
+          <div class="code-tabs">
+            <button class="code-tab active" data-tab="plist">Info.plist Patch</button>
+            <button class="code-tab" data-tab="script">Terminal Build / Install</button>
+            <button class="code-tab" data-tab="oc">OpenCore</button>
+          </div>
+
+          <div class="code-box" id="code-preview">
+            <button class="copy-mini" id="copy-code-btn" data-i18n="copyBtn">Копировать</button>
+            <code id="code-content"></code>
+          </div>
+
+          <div class="progress-wrap">
+            <div class="progress-bar" id="build-progress"></div>
+          </div>
+
+          <div class="build-log" id="build-log">
+            <div class="log-line log-info">[Studio] Ready. Waiting for build command...</div>
+          </div>
+
+          <div style="display:grid;gap:10px;">
+            <button class="btn btn-emerald" id="build-btn" style="width:100%;">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+              <span data-i18n="btnBuildDownload">Собрать и скачать удачный кекст (.zip)</span>
+            </button>
+
+            <a class="btn btn-ghost" id="direct-release-btn" href="https://github.com/artem3333kot/LatSOF-Audio-ADL/releases" target="_blank" rel="noopener" style="width:100%;">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+              <span data-i18n="btnOpenReleases">Открыть релизы GitHub (Универсальный)</span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Hardware Compatibility Matrix -->
+    <section class="section" id="matrix">
+      <div class="section-head reveal">
+        <div>
+          <h2 data-i18n="matrixTitle">Таблица совместимости Intel cAVS / SOF</h2>
+          <p data-i18n="matrixDesc">Нажмите на любую строку в таблице, чтобы мгновенно подставить параметры в сборщик.</p>
+        </div>
+      </div>
+
+      <div class="glass-card matrix-card reveal">
+        <div class="table-tools">
+          <input type="text" class="input" id="matrix-search" style="max-width:340px;" placeholder="Search CPU, PCI ID, sof-*.ri..." />
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Platform</th>
+                <th>cAVS</th>
+                <th>PCI ID</th>
+                <th>SOF Firmware</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="matrix-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Installation & Verification Guide -->
+    <section class="section" id="guide">
+      <div class="section-head reveal">
+        <div>
+          <h2 data-i18n="guideTitle">Установка и проверка работы</h2>
+          <p data-i18n="guideDesc">Важные правила для работы встроенного DMIC микрофона на macOS.</p>
+        </div>
+      </div>
+
+      <div class="guide-grid">
+        <div class="glass-card guide-card reveal">
+          <div class="guide-icon">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/></svg>
+          </div>
+          <h3 data-i18n="g1Title">1. Установка в /Library/Extensions</h3>
+          <p data-i18n="g1Desc">Не инжектируйте кекст через OpenCore Kernel → Add! Из-за зависимости IOAudioFamily его нужно ставить в /L/E с пересборкой AuxKC и включённым DisableIoMapper.</p>
+          <div class="cmd-inline" onclick="copyText(this.textContent)">sudo kmutil install --volume / --path-with-history ./LatSOFAudio.kext</div>
+        </div>
+
+        <div class="glass-card guide-card reveal">
+          <div class="guide-icon" style="color:var(--emerald);background:rgba(16,185,129,0.14);">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>
+          </div>
+          <h3 data-i18n="g2Title">2. Проверка IOReg и логов</h3>
+          <p data-i18n="g2Desc">После перезагрузки проверьте загрузку прошивки, IPC Round-Trip и топологию микрофона в терминале macOS.</p>
+          <div class="cmd-inline" onclick="copyText(this.textContent)">ioreg -r -c LatSOFAudioDevice -l | grep -E "Status|FW-Ready|Topology"</div>
+        </div>
+
+        <div class="glass-card guide-card reveal">
+          <div class="guide-icon" style="color:var(--violet);background:rgba(168,85,247,0.14);">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+          </div>
+          <h3 data-i18n="g3Title">3. Предпроверка в Linux Live USB</h3>
+          <p data-i18n="g3Desc">Убедитесь, что используется путь IPC3 (intel/sof/), а не sof-ipc4, и устройство sof-hda-dsp записывает звук.</p>
+          <div class="cmd-inline" onclick="copyText(this.textContent)">arecord -l && dmesg | grep -i sof</div>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <p>
+        Built for <a href="https://github.com/artem3333kot/LatSOF-Audio-ADL" target="_blank" rel="noopener">artem3333kot/LatSOF-Audio-ADL</a> •
+        Upstream: <a href="https://github.com/pokipoi/LatSOF-Audio" target="_blank" rel="noopener">pokipoi/LatSOF-Audio</a> & Sound Open Firmware •
+        <span data-i18n="footerNote">Все операции упаковки происходят локально в вашем браузере</span>
+      </p>
+    </footer>
+  </main>
+
+  <!-- Language Modal -->
+  <div class="modal-backdrop" id="lang-modal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 style="font-size:1.15rem;font-weight:800;" data-i18n="chooseLang">Выберите язык / Select Language (24)</h3>
+        <button class="btn btn-ghost" style="padding:6px 12px;" id="close-lang-modal">✕</button>
+      </div>
+      <input type="text" class="input" id="lang-search" placeholder="Search language (English, Русский, 日本語, العربية...)" />
+      <div class="lang-grid" id="lang-grid"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast">Copied!</div>
+
+  <script>
+    // =========================================================================
+    // 1. HARDWARE DATABASE (Intel cAVS 1.5 / 1.8 / 2.0 / 2.5)
+    // =========================================================================
+    const PLATFORMS = [
+      { id: "ADL-P",  gen: "ADL", name: "Alder Lake-P (12th Gen Mobile)",    cavs: "cAVS 2.5", pci: "0x51C88086", fw: "sof-adl.ri",   status: "Target ADL" },
+      { id: "ADL-P2", gen: "ADL", name: "Alder Lake-P Alt (12th Gen)",       cavs: "cAVS 2.5", pci: "0x51CD8086", fw: "sof-adl.ri",   status: "Target ADL" },
+      { id: "ADL-PS", gen: "ADL", name: "Alder Lake-PS",                     cavs: "cAVS 2.5", pci: "0x51C98086", fw: "sof-adl.ri",   status: "Target ADL" },
+      { id: "ADL-M",  gen: "ADL", name: "Alder Lake-M",                      cavs: "cAVS 2.5", pci: "0x51CC8086", fw: "sof-adl.ri",   status: "Target ADL" },
+      { id: "ADL-N",  gen: "ADL", name: "Alder Lake-N (N100/N200/N305)",     cavs: "cAVS 2.5", pci: "0x54C88086", fw: "sof-adl-n.ri", status: "Target ADL" },
+      { id: "ADL-S",  gen: "ADL", name: "Alder Lake-S (Desktop)",            cavs: "cAVS 2.5", pci: "0x7AD08086", fw: "sof-adl-s.ri", status: "Supported" },
+      { id: "RPL-P",  gen: "RPL", name: "Raptor Lake-P (13th Gen Mobile)",   cavs: "cAVS 2.5", pci: "0x51CA8086", fw: "sof-rpl.ri",   status: "Verified" },
+      { id: "RPL-P2", gen: "RPL", name: "Raptor Lake-P Alt",                 cavs: "cAVS 2.5", pci: "0x51CB8086", fw: "sof-rpl.ri",   status: "Supported" },
+      { id: "RPL-M",  gen: "RPL", name: "Raptor Lake-M",                     cavs: "cAVS 2.5", pci: "0x51CE8086", fw: "sof-rpl.ri",   status: "Supported" },
+      { id: "RPL-PX", gen: "RPL", name: "Raptor Lake-PX",                    cavs: "cAVS 2.5", pci: "0x51CF8086", fw: "sof-rpl.ri",   status: "Supported" },
+      { id: "RPL-S",  gen: "RPL", name: "Raptor Lake-S (Desktop)",           cavs: "cAVS 2.5", pci: "0x7A508086", fw: "sof-rpl-s.ri", status: "Supported" },
+      { id: "TGL-LP", gen: "TGL", name: "Tiger Lake-LP (11th Gen U/G7)",     cavs: "cAVS 2.5", pci: "0xA0C88086", fw: "sof-tgl.ri",   status: "Verified" },
+      { id: "TGL-H",  gen: "TGL", name: "Tiger Lake-H (11th Gen H)",         cavs: "cAVS 2.5", pci: "0x43C88086", fw: "sof-tgl-h.ri", status: "Supported" },
+      { id: "CML-LP", gen: "CML", name: "Comet Lake-LP (10th Gen U)",        cavs: "cAVS 1.8", pci: "0x02C88086", fw: "sof-cml.ri",   status: "Upstream" },
+      { id: "CML-H",  gen: "CML", name: "Comet Lake-H (10th Gen H)",         cavs: "cAVS 1.8", pci: "0x06C88086", fw: "sof-cml.ri",   status: "Upstream" },
+      { id: "CML-S",  gen: "CML", name: "Comet Lake-S (Desktop)",            cavs: "cAVS 1.8", pci: "0xA3F08086", fw: "sof-cml.ri",   status: "Supported" },
+      { id: "ICL-LP", gen: "ICL", name: "Ice Lake-LP (10th Gen)",            cavs: "cAVS 2.0", pci: "0x34C88086", fw: "sof-icl.ri",   status: "Supported" },
+      { id: "JSL",    gen: "ICL", name: "Jasper Lake",                       cavs: "cAVS 2.0", pci: "0x38C88086", fw: "sof-jsl.ri",   status: "Supported" },
+      { id: "CFL",    gen: "CML", name: "Coffee / Whiskey Lake",             cavs: "cAVS 1.8", pci: "0xA3488086", fw: "sof-cfl.ri",   status: "Legacy" }
+    ];
+
+    // =========================================================================
+    // 2. 24-LANGUAGE I18N ENGINE
+    // =========================================================================
+    const BASE_EN = {
+      navBuilder: "Builder",
+      navMatrix: "Compatibility",
+      navGuide: "Install Guide",
+      heroBadge: "Intel cAVS DSP • Sound Open Firmware • macOS",
+      heroTitle1: "Build the perfect kext",
+      heroTitle2: "from the universal bundle",
+      heroSubtitle: "Customize, trim unused firmware blobs, and download a tailored LatSOFAudio.kext for your Intel CPU (Alder Lake, Raptor Lake, Tiger Lake, Comet Lake) straight from artem3333kot/LatSOF-Audio-ADL.",
+      ctaBuild: "Build Custom Kext",
+      ctaUniversal: "Download Universal ZIP",
+      refreshRepo: "Sync GitHub",
+      builderTitle: "Custom Kext Builder Studio",
+      builderDesc: "Pick your exact hardware, strip unused firmware blobs, and generate a tailored package for your Hackintosh.",
+      step1Title: "Intel cAVS Platform & PCI Device ID",
+      lblPlatform: "CPU Lineup / Platform",
+      lblPciId: "PCI Device ID (Vendor 8086)",
+      lblFirmware: "SOF Firmware Blob (.ri)",
+      lblMacOS: "Minimum macOS Version",
+      step2Title: "Optimization & Universal Kext Trimming",
+      optTrimTitle: "Strip unused firmware blobs (Slim Mode)",
+      optTrimDesc: "Keep only the selected sof-*.ri to shrink kext size",
+      optPatchTitle: "Patch Info.plist for exact PCI ID",
+      optPatchDesc: "Lock IOPCIPrimaryMatch to your specific audio DSP",
+      optInstallerTitle: "Include auto-installer install.sh (/L/E)",
+      optInstallerDesc: "Automated script with permissions, kmutil & AuxKC rebuild",
+      optOcTitle: "Include OpenCore-Quirks.plist",
+      optOcDesc: "Ready snippet with DisableIoMapper = true & injection rules",
+      step3Title: "Universal Kext Source",
+      dropTitle: "Auto-fetch from GitHub or drop local .zip / .kext",
+      dropDesc: "By default, the builder pulls directly from artem3333kot/LatSOF-Audio-ADL. You can also drop a local archive.",
+      copyBtn: "Copy",
+      btnBuildDownload: "Build & Download Custom Kext (.zip)",
+      btnOpenReleases: "Open GitHub Releases (Universal)",
+      matrixTitle: "Intel cAVS / SOF Compatibility Matrix",
+      matrixDesc: "Click any row to instantly load its PCI ID and firmware into the builder.",
+      guideTitle: "Installation & Verification",
+      guideDesc: "Essential rules to make the built-in DMIC microphone work on macOS.",
+      g1Title: "1. Install to /Library/Extensions",
+      g1Desc: "Do NOT inject via OpenCore Kernel → Add! Due to IOAudioFamily dependency, install to /L/E, rebuild AuxKC, and enable DisableIoMapper.",
+      g2Title: "2. Verify IOReg & Logs",
+      g2Desc: "After rebooting, confirm firmware boot, IPC Round-Trip, and microphone topology in macOS Terminal.",
+      g3Title: "3. Linux Live USB Pre-Check",
+      g3Desc: "Ensure your laptop uses IPC3 (intel/sof/) instead of sof-ipc4 and that sof-hda-dsp records audio.",
+      footerNote: "All packaging runs locally inside your browser",
+      chooseLang: "Select Language (24 Languages)"
+    };
+
+    const TRANSLATIONS = {
+      ru: {
+        _name: "Русский", _flag: "🇷🇺",
+        navBuilder: "Конфигуратор", navMatrix: "Совместимость", navGuide: "Установка",
+        heroBadge: "Intel cAVS DSP • Sound Open Firmware • macOS",
+        heroTitle1: "Соберите идеальный кекст", heroTitle2: "из универсальной сборки",
+        heroSubtitle: "Настройте, обрежьте лишние прошивки и скачайте персональный LatSOFAudio.kext под ваш процессор Intel (Alder Lake, Raptor Lake, Tiger Lake, Comet Lake) прямо из репозитория artem3333kot/LatSOF-Audio-ADL.",
+        ctaBuild: "Собрать свой кекст", ctaUniversal: "Скачать универсальный ZIP",
+        refreshRepo: "Обновить с GitHub",
+        builderTitle: "Студия сборки кастомного кекста",
+        builderDesc: "Выберите ваше железо, отрежьте ненужные прошивки и получите готовый архив для вашей системы.",
+        step1Title: "Платформа Intel cAVS и PCI Device ID",
+        lblPlatform: "Модель / Линейка CPU", lblPciId: "PCI Device ID (Vendor 8086)",
+        lblFirmware: "Файл прошивки SOF (.ri)", lblMacOS: "Мин. версия macOS",
+        step2Title: "Оптимизация и урезка универсального кекста",
+        optTrimTitle: "Удалить лишние прошивки (Slim Mode)", optTrimDesc: "Оставить только выбранный sof-*.ri для уменьшения размера кекста",
+        optPatchTitle: "Патч Info.plist под точный PCI ID", optPatchDesc: "Ограничить IOPCIPrimaryMatch только вашим контроллером",
+        optInstallerTitle: "Добавить авто-установщик install.sh (/L/E)", optInstallerDesc: "Скрипт с правами, kmutil install и пересборкой AuxKC",
+        optOcTitle: "Включить OpenCore-Quirks.plist", optOcDesc: "Готовый фрагмент с DisableIoMapper = true и правилами инъекции",
+        step3Title: "Источник универсального кекста",
+        dropTitle: "Авто-загрузка с GitHub или перетащите локальный .zip / .kext",
+        dropDesc: "По умолчанию сборщик берёт файлы напрямую из artem3333kot/LatSOF-Audio-ADL. Вы также можете загрузить свой архив.",
+        copyBtn: "Копировать",
+        btnBuildDownload: "Собрать и скачать удачный кекст (.zip)",
+        btnOpenReleases: "Открыть релизы GitHub (Универсальный)",
+        matrixTitle: "Таблица совместимости Intel cAVS / SOF",
+        matrixDesc: "Нажмите на любую строку в таблице, чтобы мгновенно подставить параметры в сборщик.",
+        guideTitle: "Установка и проверка работы",
+        guideDesc: "Важные правила для работы встроенного DMIC микрофона на macOS.",
+        g1Title: "1. Установка в /Library/Extensions", g1Desc: "Не инжектируйте кекст через OpenCore Kernel → Add! Из-за зависимости IOAudioFamily ставьте его в /L/E с пересборкой AuxKC и включённым DisableIoMapper.",
+        g2Title: "2. Проверка IOReg и логов", g2Desc: "После перезагрузки проверьте загрузку прошивки, IPC Round-Trip и топологию микрофона в терминале macOS.",
+        g3Title: "3. Предпроверка в Linux Live USB", g3Desc: "Убедитесь, что используется путь IPC3 (intel/sof/), а не sof-ipc4, и устройство sof-hda-dsp записывает звук.",
+        footerNote: "Все операции упаковки происходят локально в вашем браузере",
+        chooseLang: "Выберите язык / Select Language (24)"
+      },
+      en: { _name: "English", _flag: "🇺🇸", ...BASE_EN },
+      uk: {
+        _name: "Українська", _flag: "🇺🇦",
+        navBuilder: "Конфігуратор", navMatrix: "Сумісність", navGuide: "Встановлення",
+        heroTitle1: "Зберіть ідеальний кекст", heroTitle2: "з універсальної збірки",
+        heroSubtitle: "Налаштуйте, приберіть зайві прошивки та завантажте персональний LatSOFAudio.kext для вашого процесора Intel прямо з репозиторію artem3333kot/LatSOF-Audio-ADL.",
+        ctaBuild: "Зібрати свій кекст", ctaUniversal: "Завантажити універсальний ZIP",
+        refreshRepo: "Оновити з GitHub",
+        builderTitle: "Студія збірки кастомного кекста",
+        builderDesc: "Виберіть ваше залізо, видаліть зайві прошивки та отримайте готовий архів.",
+        step1Title: "Платформа Intel cAVS та PCI Device ID",
+        lblPlatform: "Модель / Лінійка CPU", lblPciId: "PCI Device ID (Vendor 8086)",
+        lblFirmware: "Файл прошивки SOF (.ri)", lblMacOS: "Мін. версія macOS",
+        step2Title: "Оптимізація універсального кекста",
+        optTrimTitle: "Видалити зайві прошивки (Slim Mode)", optTrimDesc: "Залишити лише вибраний sof-*.ri",
+        optPatchTitle: "Патч Info.plist під точний PCI ID", optPatchDesc: "Обмежити IOPCIPrimaryMatch вашим контролером",
+        optInstallerTitle: "Додати авто-встановлювач install.sh (/L/E)", optInstallerDesc: "Скрипт із правами та перебудовою AuxKC",
+        optOcTitle: "Включити OpenCore-Quirks.plist", optOcDesc: "Готовий фрагмент з DisableIoMapper = true",
+        step3Title: "Джерело універсального кекста",
+        dropTitle: "Авто-завантаження з GitHub або перетягніть локальний .zip / .kext",
+        copyBtn: "Копіювати",
+        btnBuildDownload: "Зібрати та завантажити кекст (.zip)",
+        btnOpenReleases: "Відкрити релізи GitHub",
+        matrixTitle: "Таблиця сумісності Intel cAVS / SOF",
+        matrixDesc: "Натисніть на будь-який рядок, щоб підставити параметри у збирач.",
+        guideTitle: "Встановлення та перевірка",
+        g1Title: "1. Встановлення в /Library/Extensions", g1Desc: "Не інжектуйте через OpenCore! Встановлюйте в /L/E з увімкненим DisableIoMapper.",
+        g2Title: "2. Перевірка IOReg та логів", g2Desc: "Перевірте завантаження прошивки та топологію мікрофона в Терміналі.",
+        g3Title: "3. Перевірка у Linux Live USB", g3Desc: "Переконайтеся, що використовується IPC3 (intel/sof/).",
+        footerNote: "Усі операції пакування виконуються локально у браузері",
+        chooseLang: "Оберіть мову (24)"
+      },
+      de: {
+        _name: "Deutsch", _flag: "🇩🇪",
+        navBuilder: "Konfigurator", navMatrix: "Kompatibilität", navGuide: "Anleitung",
+        heroTitle1: "Baue den perfekten Kext", heroTitle2: "aus dem Universal-Paket",
+        heroSubtitle: "Passe LatSOFAudio.kext für deine Intel-CPU an, entferne ungenutzte Firmware-Blobs und lade dein individuelles Paket herunter.",
+        ctaBuild: "Kext jetzt bauen", ctaUniversal: "Universal-ZIP laden",
+        refreshRepo: "GitHub aktualisieren",
+        builderTitle: "Custom Kext Builder Studio",
+        builderDesc: "Hardware wählen, Firmware trimmen und direkt ein passendes Paket erzeugen.",
+        optTrimTitle: "Ungenutzte Firmware entfernen (Slim Mode)",
+        copyBtn: "Kopieren", btnBuildDownload: "Custom Kext bauen & laden (.zip)",
+        btnOpenReleases: "GitHub Releases öffnen",
+        matrixTitle: "Intel cAVS / SOF Kompatibilitätsmatrix",
+        guideTitle: "Installation & Diagnose",
+        footerNote: "Alle Paketierungen erfolgen lokal im Browser",
+        chooseLang: "Sprache wählen (24)"
+      },
+      fr: {
+        _name: "Français", _flag: "🇫🇷",
+        navBuilder: "Configurateur", navMatrix: "Compatibilité", navGuide: "Installation",
+        heroTitle1: "Créez le kext parfait", heroTitle2: "à partir du pack universel",
+        heroSubtitle: "Personnalisez, allégez les firmwares inutiles et téléchargez votre LatSOFAudio.kext pour processeur Intel.",
+        ctaBuild: "Assembler mon kext", ctaUniversal: "Télécharger ZIP universel",
+        refreshRepo: "Actualiser GitHub",
+        builderTitle: "Studio d'assemblage Kext",
+        copyBtn: "Copier", btnBuildDownload: "Assembler et télécharger (.zip)",
+        btnOpenReleases: "Ouvrir les Releases GitHub",
+        matrixTitle: "Matrice de compatibilité Intel cAVS / SOF",
+        guideTitle: "Installation et vérification",
+        footerNote: "Tout l'empaquetage s'exécute localement dans votre navigateur",
+        chooseLang: "Choisir la langue (24)"
+      },
+      es: {
+        _name: "Español", _flag: "🇪🇸",
+        navBuilder: "Constructor", navMatrix: "Compatibilidad", navGuide: "Instalación",
+        heroTitle1: "Crea el kext perfecto", heroTitle2: "desde el paquete universal",
+        heroSubtitle: "Personaliza, recorta firmwares innecesarios y descarga tu LatSOFAudio.kext optimizado para tu CPU Intel.",
+        ctaBuild: "Construir mi Kext", ctaUniversal: "Descargar ZIP Universal",
+        refreshRepo: "Sincronizar GitHub",
+        builderTitle: "Estudio Constructor de Kext",
+        copyBtn: "Copiar", btnBuildDownload: "Construir y descargar (.zip)",
+        btnOpenReleases: "Abrir Releases en GitHub",
+        matrixTitle: "Matriz de compatibilidad Intel cAVS / SOF",
+        guideTitle: "Instalación y verificación",
+        footerNote: "Todo el empaquetado ocurre localmente en tu navegador",
+        chooseLang: "Seleccionar idioma (24)"
+      },
+      it: {
+        _name: "Italiano", _flag: "🇮🇹",
+        navBuilder: "Configuratore", navMatrix: "Compatibilità", navGuide: "Guida",
+        heroTitle1: "Crea il kext perfetto", heroTitle2: "dal pacchetto universale",
+        ctaBuild: "Crea il tuo Kext", ctaUniversal: "Scarica ZIP Universale",
+        builderTitle: "Studio Configurazione Kext",
+        copyBtn: "Copia", btnBuildDownload: "Crea e scarica Kext (.zip)",
+        matrixTitle: "Tabella di compatibilità Intel cAVS / SOF",
+        guideTitle: "Installazione e verifica",
+        chooseLang: "Scegli lingua (24)"
+      },
+      pt: {
+        _name: "Português", _flag: "🇧🇷",
+        navBuilder: "Construtor", navMatrix: "Compatibilidade", navGuide: "Instalação",
+        heroTitle1: "Monte o kext perfeito", heroTitle2: "a partir do pacote universal",
+        ctaBuild: "Montar meu Kext", ctaUniversal: "Baixar ZIP Universal",
+        builderTitle: "Estúdio Construtor de Kext",
+        copyBtn: "Copiar", btnBuildDownload: "Montar e baixar Kext (.zip)",
+        matrixTitle: "Matriz de compatibilidade Intel cAVS / SOF",
+        guideTitle: "Instalação e verificação",
+        chooseLang: "Selecionar idioma (24)"
+      },
+      pl: {
+        _name: "Polski", _flag: "🇵🇱",
+        navBuilder: "Konfigurator", navMatrix: "Kompatybilność", navGuide: "Instalacja",
+        heroTitle1: "Zbuduj idealny kext", heroTitle2: "z paczki uniwersalnej",
+        ctaBuild: "Zbuduj własny Kext", ctaUniversal: "Pobierz uniwersalny ZIP",
+        builderTitle: "Studio budowy Kext",
+        copyBtn: "Kopiuj", btnBuildDownload: "Zbuduj i pobierz (.zip)",
+        matrixTitle: "Tabela kompatybilności Intel cAVS / SOF",
+        guideTitle: "Instalacja i weryfikacja",
+        chooseLang: "Wybierz język (24)"
+      },
+      tr: {
+        _name: "Türkçe", _flag: "🇹🇷",
+        navBuilder: "Oluşturucu", navMatrix: "Uyumluluk", navGuide: "Kurulum",
+        heroTitle1: "Mükemmel kext'i oluşturun", heroTitle2: "evrensel paketten",
+        ctaBuild: "Özel Kext Oluştur", ctaUniversal: "Evrensel ZIP İndir",
+        builderTitle: "Özel Kext Oluşturma Stüdyosu",
+        copyBtn: "Kopyala", btnBuildDownload: "Oluştur ve İndir (.zip)",
+        matrixTitle: "Intel cAVS / SOF Uyumluluk Tablosu",
+        guideTitle: "Kurulum ve Doğrulama",
+        chooseLang: "Dil Seçin (24)"
+      },
+      nl: {
+        _name: "Nederlands", _flag: "🇳🇱",
+        navBuilder: "Bouwer", navMatrix: "Compatibiliteit", navGuide: "Installatie",
+        heroTitle1: "Bouw de perfecte kext", heroTitle2: "uit het universele pakket",
+        ctaBuild: "Bouw eigen Kext", ctaUniversal: "Download Universele ZIP",
+        copyBtn: "Kopiëren", btnBuildDownload: "Bouwen & Downloaden (.zip)",
+        chooseLang: "Kies taal (24)"
+      },
+      cs: {
+        _name: "Čeština", _flag: "🇨🇿",
+        navBuilder: "Konfigurátor", navMatrix: "Kompatibilita", navGuide: "Instalace",
+        heroTitle1: "Sestavte ideální kext", heroTitle2: "z univerzálního balíčku",
+        ctaBuild: "Sestavit vlastní Kext", ctaUniversal: "Stáhnout univerzální ZIP",
+        copyBtn: "Kopírovat", btnBuildDownload: "Sestavit a stáhnout (.zip)",
+        chooseLang: "Vybrat jazyk (24)"
+      },
+      sv: {
+        _name: "Svenska", _flag: "🇸🇪",
+        navBuilder: "Byggare", navMatrix: "Kompatibilitet", navGuide: "Installation",
+        heroTitle1: "Bygg den perfekta kexten", heroTitle2: "från universalpaketet",
+        ctaBuild: "Bygg anpassad Kext", ctaUniversal: "Ladda ner Universal ZIP",
+        copyBtn: "Kopiera", btnBuildDownload: "Bygg & ladda ner (.zip)",
+        chooseLang: "Välj språk (24)"
+      },
+      ro: {
+        _name: "Română", _flag: "🇷🇴",
+        navBuilder: "Constructor", navMatrix: "Compatibilitate", navGuide: "Instalare",
+        heroTitle1: "Construiește kext-ul perfect", heroTitle2: "din pachetul universal",
+        ctaBuild: "Construiește Kext", ctaUniversal: "Descarcă ZIP Universal",
+        copyBtn: "Copiază", btnBuildDownload: "Construiește și descarcă (.zip)",
+        chooseLang: "Alege limba (24)"
+      },
+      el: {
+        _name: "Ελληνικά", _flag: "🇬🇷",
+        navBuilder: "Δημιουργός", navMatrix: "Συμβατότητα", navGuide: "Εγκατάσταση",
+        heroTitle1: "Δημιούργησε το ιδανικό kext", heroTitle2: "από το καθολικό πακέτο",
+        ctaBuild: "Δημιουργία Kext", ctaUniversal: "Λήψη Universal ZIP",
+        copyBtn: "Αντιγραφή", btnBuildDownload: "Δημιουργία & Λήψη (.zip)",
+        chooseLang: "Επιλογή γλώσσας (24)"
+      },
+      ar: {
+        _name: "العربية", _flag: "🇸🇦", _rtl: true,
+        navBuilder: "المنشئ", navMatrix: "التوافق", navGuide: "التثبيت",
+        heroTitle1: "قم ببناء Kext المثالي", heroTitle2: "من الحزمة الشاملة",
+        heroSubtitle: "خصّص وأزل ملفات Firmware غير الضرورية وحمّل LatSOFAudio.kext المخصص لمعالج Intel الخاص بك مباشرة من GitHub.",
+        ctaBuild: "بناء Kext مخصص", ctaUniversal: "تحميل الحزمة الشاملة ZIP",
+        refreshRepo: "تحديث من GitHub",
+        builderTitle: "استوديو بناء Kext المخصص",
+        copyBtn: "نسخ", btnBuildDownload: "بناء وتحميل (.zip)",
+        matrixTitle: "جدول توافق Intel cAVS / SOF",
+        guideTitle: "التثبيت والتحقق",
+        chooseLang: "اختر اللغة (24)"
+      },
+      hi: {
+        _name: "हिन्दी", _flag: "🇮🇳",
+        navBuilder: "बिल्डर", navMatrix: "संगतता", navGuide: "इंस्टॉल गाइड",
+        heroTitle1: "परफेक्ट Kext बनाएं", heroTitle2: "यूनिवर्सल पैकेज से",
+        ctaBuild: "कस्टम Kext बनाएं", ctaUniversal: "यूनिवर्सल ZIP डाउनलोड करें",
+        copyBtn: "कॉपी करें", btnBuildDownload: "बिल्ड और डाउनलोड (.zip)",
+        chooseLang: "भाषा चुनें (24)"
+      },
+      "zh-CN": {
+        _name: "简体中文", _flag: "🇨🇳",
+        navBuilder: "定制构建", navMatrix: "硬件兼容", navGuide: "安装指南",
+        heroTitle1: "打造专属完美驱动", heroTitle2: "源自通用 Kext 合集",
+        heroSubtitle: "针对您的 Intel 处理器（Alder Lake / Raptor Lake / Tiger Lake / Comet Lake）裁剪多余固件并在线打包专属 LatSOFAudio.kext。",
+        ctaBuild: "立即定制 Kext", ctaUniversal: "下载通用完整 ZIP",
+        refreshRepo: "从 GitHub 同步",
+        builderTitle: "自定义 Kext 构建工作室",
+        builderDesc: "选择您的 CPU 平台，精简多余固件并生成即用型安装包。",
+        copyBtn: "复制", btnBuildDownload: "构建并下载定制 Kext (.zip)",
+        btnOpenReleases: "打开 GitHub Releases",
+        matrixTitle: "Intel cAVS / SOF 硬件兼容表",
+        guideTitle: "安装与状态验证",
+        footerNote: "所有打包操作均在您的浏览器本地完成",
+        chooseLang: "选择语言 (24种语言)"
+      },
+      "zh-TW": {
+        _name: "繁體中文", _flag: "🇹🇼",
+        navBuilder: "客製建置", navMatrix: "硬體相容", navGuide: "安裝指南",
+        heroTitle1: "打造專屬完美驅動", heroTitle2: "源自通用 Kext 合集",
+        ctaBuild: "立即客製 Kext", ctaUniversal: "下載通用完整 ZIP",
+        builderTitle: "自訂 Kext 建置工作室",
+        copyBtn: "複製", btnBuildDownload: "建置並下載客製 Kext (.zip)",
+        matrixTitle: "Intel cAVS / SOF 硬體相容表",
+        guideTitle: "安裝與狀態驗證",
+        chooseLang: "選擇語言 (24種語言)"
+      },
+      ja: {
+        _name: "日本語", _flag: "🇯🇵",
+        navBuilder: "ビルダー", navMatrix: "互換性", navGuide: "導入手順",
+        heroTitle1: "最適なKextを作成", heroTitle2: "ユニバーサル版から生成",
+        heroSubtitle: "お使いのIntel CPUに合わせて不要なファームウェアを削除し、最適化されたLatSOFAudio.kextをブラウザ上で生成・ダウンロードします。",
+        ctaBuild: "カスタムKextを作成", ctaUniversal: "ユニバーサルZIPを入手",
+        refreshRepo: "GitHubと同期",
+        builderTitle: "カスタムKextビルドスタジオ",
+        copyBtn: "コピー", btnBuildDownload: "ビルドしてダウンロード (.zip)",
+        matrixTitle: "Intel cAVS / SOF 互換性マトリックス",
+        guideTitle: "インストールと動作確認",
+        chooseLang: "言語を選択 (24言語)"
+      },
+      ko: {
+        _name: "한국어", _flag: "🇰🇷",
+        navBuilder: "빌더", navMatrix: "호환성", navGuide: "설치 가이드",
+        heroTitle1: "완벽한 Kext 빌드", heroTitle2: "유니버설 번들 기반",
+        heroSubtitle: "Intel CPU에 맞게 불필요한 펌웨어를 제거하고 최적화된 LatSOFAudio.kext를 브라우저에서 바로 생성하세요.",
+        ctaBuild: "커스텀 Kext 빌드", ctaUniversal: "유니버설 ZIP 다운로드",
+        refreshRepo: "GitHub 동기화",
+        builderTitle: "커스텀 Kext 빌드 스튜디오",
+        copyBtn: "복사", btnBuildDownload: "빌드 및 다운로드 (.zip)",
+        matrixTitle: "Intel cAVS / SOF 호환성 표",
+        guideTitle: "설치 및 검증 방법",
+        chooseLang: "언어 선택 (24개 언어)"
+      },
+      vi: {
+        _name: "Tiếng Việt", _flag: "🇻🇳",
+        navBuilder: "Trình tạo", navMatrix: "Tương thích", navGuide: "Cài đặt",
+        heroTitle1: "Tạo Kext hoàn hảo", heroTitle2: "từ gói đa năng",
+        ctaBuild: "Tạo Kext tùy chỉnh", ctaUniversal: "Tải ZIP đa năng",
+        copyBtn: "Sao chép", btnBuildDownload: "Tạo & Tải xuống (.zip)",
+        chooseLang: "Chọn ngôn ngữ (24)"
+      },
+      id: {
+        _name: "Bahasa Indonesia", _flag: "🇮🇩",
+        navBuilder: "Pembuat", navMatrix: "Kompatibilitas", navGuide: "Instalasi",
+        heroTitle1: "Buat Kext Sempurna", heroTitle2: "dari Paket Universal",
+        ctaBuild: "Buat Kext Kustom", ctaUniversal: "Unduh ZIP Universal",
+        copyBtn: "Salin", btnBuildDownload: "Bangun & Unduh (.zip)",
+        chooseLang: "Pilih Bahasa (24)"
+      },
+      th: {
+        _name: "ไทย", _flag: "🇹🇭",
+        navBuilder: "ตัวสร้าง", navMatrix: "ความเข้ากันได้", navGuide: "การติดตั้ง",
+        heroTitle1: "สร้าง Kext ที่สมบูรณ์แบบ", heroTitle2: "จากแพ็คเกจสากล",
+        ctaBuild: "สร้าง Kext แบบกำหนดเอง", ctaUniversal: "ดาวน์โหลด ZIP สากล",
+        copyBtn: "คัดลอก", btnBuildDownload: "สร้างและดาวน์โหลด (.zip)",
+        chooseLang: "เลือกภาษา (24)"
+      }
+    };
+
+    // =========================================================================
+    // 3. STATE & REPO DATA
+    // =========================================================================
+    const REPO_OWNER = "artem3333kot";
+    const REPO_NAME = "LatSOF-Audio-ADL";
+    const state = {
+      lang: "ru",
+      genFilter: "ALL",
+      activeTab: "plist",
+      repoTree: [],
+      repoReleases: [],
+      defaultBranch: "main",
+      localZipFile: null
+    };
+
+    // =========================================================================
+    // 4. UI HELPERS & CANVAS ANIMATION
+    // =========================================================================
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.add("show");
+      setTimeout(() => t.classList.remove("show"), 2400);
+    }
+
+    function copyText(txt) {
+      navigator.clipboard.writeText(txt).then(() => showToast("Copied to clipboard!"));
+    }
+
+    function logBuild(msg, type = "normal") {
+      const box = document.getElementById("build-log");
+      const div = document.createElement("div");
+      div.className = "log-line" + (type === "warn" ? " log-warn" : type === "info" ? " log-info" : "");
+      const time = new Date().toLocaleTimeString("en-GB", { hour12: false });
+      div.textContent = `[${time}] ${msg}`;
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function setProgress(pct) {
+      document.getElementById("build-progress").style.width = `${pct}%`;
+    }
+
+    // Equalizer bars
+    const eqContainer = document.getElementById("eq-bars");
+    for (let i = 0; i < 24; i++) {
+      const bar = document.createElement("div");
+      bar.className = "eq-bar";
+      bar.style.animationDuration = `${0.55 + Math.random() * 0.9}s`;
+      bar.style.animationDelay = `${-Math.random() * 1.2}s`;
+      eqContainer.appendChild(bar);
+    }
+
+    // Spotlight Mouse Tracking
+    document.querySelectorAll(".glass-card").forEach(card => {
+      card.addEventListener("mousemove", e => {
+        const rect = card.getBoundingClientRect();
+        card.style.setProperty("--mx", `${e.clientX - rect.left}px`);
+        card.style.setProperty("--my", `${e.clientY - rect.top}px`);
+      });
+    });
+
+    // Scroll Reveal
+    const observer = new IntersectionObserver(entries => {
+      entries.forEach(en => {
+        if (en.isIntersecting) en.target.classList.add("visible");
+      });
+    }, { threshold: 0.1 });
+    document.querySelectorAll(".reveal").forEach(el => observer.observe(el));
+
+    // Background DSP Waveform + Particles Canvas
+    (function initCanvas() {
+      const canvas = document.getElementById("dsp-canvas");
+      const ctx = canvas.getContext("2d");
+      let w, h, t = 0;
+      const mouse = { x: -999, y: -999 };
+      window.addEventListener("mousemove", e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+
+      function resize() {
+        w = canvas.width = window.innerWidth;
+        h = canvas.height = window.innerHeight;
+      }
+      window.addEventListener("resize", resize);
+      resize();
+
+      const dots = Array.from({ length: 42 }, () => ({
+        x: Math.random() * w,
+        y: Math.random() * h,
+        vx: (Math.random() - 0.5) * 0.35,
+        vy: (Math.random() - 0.5) * 0.35,
+        r: 1.2 + Math.random() * 1.8
+      }));
+
+      function draw() {
+        ctx.clearRect(0, 0, w, h);
+        t += 0.014;
+
+        // Subtle dual DSP sine waves
+        for (let layer = 0; layer < 2; layer++) {
+          ctx.beginPath();
+          ctx.strokeStyle = layer === 0 ? "rgba(56, 189, 248, 0.12)" : "rgba(168, 85, 247, 0.10)";
+          ctx.lineWidth = 1.5;
+          for (let x = 0; x <= w; x += 18) {
+            const y = h * 0.55 + Math.sin(x * 0.004 + t + layer * 1.4) * 38 + Math.cos(x * 0.009 - t * 1.2) * 18;
+            if (x === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        }
+
+        // Particles
+        for (const d of dots) {
+          d.x += d.vx; d.y += d.vy;
+          if (d.x < 0 || d.x > w) d.vx *= -1;
+          if (d.y < 0 || d.y > h) d.vy *= -1;
+
+          const dx = d.x - mouse.x;
+          const dy = d.y - mouse.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 140) {
+            ctx.beginPath();
+            ctx.strokeStyle = `rgba(56, 189, 248, ${(1 - dist / 140) * 0.25})`;
+            ctx.moveTo(d.x, d.y);
+            ctx.lineTo(mouse.x, mouse.y);
+            ctx.stroke();
+          }
+
+          ctx.beginPath();
+          ctx.fillStyle = "rgba(148, 163, 184, 0.35)";
+          ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        requestAnimationFrame(draw);
+      }
+      draw();
+    })();
+
+    // =========================================================================
+    // 5. I18N FUNCTIONS
+    // =========================================================================
+    function applyLanguage(code) {
+      const pack = TRANSLATIONS[code] || TRANSLATIONS.en;
+      state.lang = code;
+      localStorage.setItem("latsof_lang", code);
+
+      document.documentElement.lang = code;
+      document.documentElement.dir = pack._rtl ? "rtl" : "ltr";
+
+      document.getElementById("current-lang-flag").textContent = pack._flag;
+      document.getElementById("current-lang-name").textContent = pack._name;
+
+      document.querySelectorAll("[data-i18n]").forEach(el => {
+        const key = el.getAttribute("data-i18n");
+        el.textContent = pack[key] || BASE_EN[key] || el.textContent;
+      });
+      renderLangModal();
+    }
+
+    function renderLangModal(filter = "") {
+      const grid = document.getElementById("lang-grid");
+      grid.innerHTML = "";
+      const q = filter.trim().toLowerCase();
+      Object.entries(TRANSLATIONS).forEach(([code, data]) => {
+        if (q && !data._name.toLowerCase().includes(q) && !code.toLowerCase().includes(q)) return;
+        const btn = document.createElement("button");
+        btn.className = "lang-item" + (state.lang === code ? " active" : "");
+        btn.innerHTML = `<span style="font-size:1.25rem;">${data._flag}</span><span>${data._name}</span>`;
+        btn.onclick = () => {
+          applyLanguage(code);
+          document.getElementById("lang-modal").classList.remove("open");
+        };
+        grid.appendChild(btn);
+      });
+    }
+
+    document.getElementById("open-lang-modal").onclick = () => document.getElementById("lang-modal").classList.add("open");
+    document.getElementById("close-lang-modal").onclick = () => document.getElementById("lang-modal").classList.remove("open");
+    document.getElementById("lang-modal").addEventListener("click", e => {
+      if (e.target.id === "lang-modal") e.target.classList.remove("open");
+    });
+    document.getElementById("lang-search").addEventListener("input", e => renderLangModal(e.target.value));
+
+    // =========================================================================
+    // 6. PLATFORM SELECTOR, MATRIX & LIVE CODE PREVIEW
+    // =========================================================================
+    function populatePlatforms() {
+      const sel = document.getElementById("platform-select");
+      sel.innerHTML = "";
+      PLATFORMS.filter(p => state.genFilter === "ALL" || p.gen === state.genFilter)
+        .forEach(p => {
+          const opt = document.createElement("option");
+          opt.value = p.id;
+          opt.textContent = `${p.id} — ${p.name} (${p.pci})`;
+          sel.appendChild(opt);
+        });
+      onPlatformChange();
+    }
+
+    function onPlatformChange() {
+      const id = document.getElementById("platform-select").value;
+      const p = PLATFORMS.find(x => x.id === id) || PLATFORMS[0];
+      document.getElementById("pci-input").value = p.pci;
+      document.getElementById("fw-input").value = p.fw;
+      updatePreview();
+    }
+
+    function renderMatrix(query = "") {
+      const tbody = document.getElementById("matrix-tbody");
+      tbody.innerHTML = "";
+      const q = query.trim().toLowerCase();
+      PLATFORMS.filter(p => !q || `${p.id} ${p.name} ${p.pci} ${p.fw} ${p.cavs}`.toLowerCase().includes(q))
+        .forEach(p => {
+          const tr = document.createElement("tr");
+          tr.style.cursor = "pointer";
+          tr.innerHTML = `
+            <td><strong>${p.id}</strong><br><span style="color:var(--text-2);font-size:0.77rem;">${p.name}</span></td>
+            <td><span class="badge badge-violet">${p.cavs}</span></td>
+            <td class="mono" style="color:var(--cyan);">${p.pci}</td>
+            <td class="mono">${p.fw}</td>
+            <td><span class="badge badge-emerald">${p.status}</span></td>
+          `;
+          tr.onclick = () => {
+            state.genFilter = "ALL";
+            document.querySelectorAll("#gen-filter .chip").forEach(c => c.classList.toggle("active", c.dataset.gen === "ALL"));
+            populatePlatforms();
+            document.getElementById("platform-select").value = p.id;
+            onPlatformChange();
+            document.getElementById("builder").scrollIntoView({ behavior: "smooth" });
+            showToast(`Selected ${p.id} (${p.pci})`);
+          };
+          tbody.appendChild(tr);
+        });
+    }
+
+    function getCurrentConfig() {
+      const id = document.getElementById("platform-select").value;
+      const p = PLATFORMS.find(x => x.id === id) || PLATFORMS[0];
+      return {
+        platform: p,
+        pci: document.getElementById("pci-input").value.trim() || p.pci,
+        fw: document.getElementById("fw-input").value.trim() || p.fw,
+        minMacOS: document.getElementById("macos-select").value,
+        trimFw: document.getElementById("opt-trim").checked,
+        patchPlist: document.getElementById("opt-patch-plist").checked,
+        includeInstaller: document.getElementById("opt-installer").checked,
+        includeOc: document.getElementById("opt-oc").checked
+      };
+    }
+
+    function generatePlistPatch(cfg) {
+      return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>com.latsof.driver.LatSOFAudio</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>${cfg.minMacOS}</string>
+  <key>IOKitPersonalities</key>
+  <dict>
+    <key>LatSOFAudioDevice</key>
+    <dict>
+      <key>CFBundleIdentifier</key>
+      <string>com.latsof.driver.LatSOFAudio</string>
+      <key>IOClass</key>
+      <string>LatSOFAudioDevice</string>
+      <key>IOPCIPrimaryMatch</key>
+      <string>${cfg.pci}</string>
+      <key>IOProbeScore</key>
+      <integer>2000</integer>
+      <key>IOProviderClass</key>
+      <string>IOPCIDevice</string>
+      <key>SOFFirmwareFile</key>
+      <string>${cfg.fw}</string>
+    </dict>
+  </dict>
+</dict>
+</plist>`;
+    }
+
+    function generateTerminalScript(cfg) {
+      return `#!/bin/bash
+set -e
+echo "=== LatSOF-Audio Custom Builder & Installer (${cfg.platform.id}) ==="
+PCI_ID="${cfg.pci}"
+TARGET_FW="${cfg.fw}"
+REPO_URL="https://github.com/${REPO_OWNER}/${REPO_NAME}.git"
+
+if [ ! -d "./LatSOFAudio.kext" ]; then
+  echo "[1/4] Cloning ${REPO_OWNER}/${REPO_NAME}..."
+  rm -rf /tmp/LatSOF-Build && git clone --depth 1 "$REPO_URL" /tmp/LatSOF-Build
+  cd /tmp/LatSOF-Build
+  if [ -f "Makefile" ]; then
+    echo "[2/4] Building kext from source..."
+    make
+  fi
+fi
+
+KEXT_PATH=$(find . -maxdepth 4 -name "LatSOFAudio.kext" | head -n 1)
+if [ -z "$KEXT_PATH" ]; then
+  echo "Error: LatSOFAudio.kext not found! Place prebuilt .kext next to this script."
+  exit 1
+fi
+
+${cfg.trimFw ? `echo "[3/4] Trimming unused .ri firmware blobs (keeping $TARGET_FW)..."
+find "$KEXT_PATH" -type f -name "*.ri" ! -name "$TARGET_FW" -delete` : "# Keeping all firmware blobs"}
+
+${cfg.patchPlist ? `echo "[3/4] Patching Info.plist for $PCI_ID..."
+PLIST="$KEXT_PATH/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion ${cfg.minMacOS}" "$PLIST" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Set :IOKitPersonalities:LatSOFAudioDevice:IOPCIPrimaryMatch $PCI_ID" "$PLIST" 2>/dev/null || true` : ""}
+
+echo "[4/4] Installing to /Library/Extensions..."
+sudo rm -rf /Library/Extensions/LatSOFAudio.kext
+sudo cp -R "$KEXT_PATH" /Library/Extensions/
+sudo chown -R root:wheel /Library/Extensions/LatSOFAudio.kext
+sudo chmod -R 755 /Library/Extensions/LatSOFAudio.kext
+sudo kmutil install --volume / --path-with-history /Library/Extensions/LatSOFAudio.kext
+echo "Done! Reboot and ensure OpenCore Kernel -> Quirks -> DisableIoMapper = YES."`;
+    }
+
+    function generateOpenCoreSnippet(cfg) {
+      return `<!-- Add to OpenCore config.plist -> Kernel -> Quirks -->
+<key>DisableIoMapper</key>
+<true/>
+
+<!-- IMPORTANT for ${cfg.platform.id} (${cfg.pci}):
+  1. Do NOT add LatSOFAudio.kext to Kernel -> Add in OpenCore!
+     IOAudioFamily dependency requires installing it into /Library/Extensions.
+  2. Disable VT-d (DisableIoMapper = YES) so cAVS DSP DMA works properly.
+  3. Target Firmware: ${cfg.fw}
+-->`;
+    }
+
+    function updatePreview() {
+      const cfg = getCurrentConfig();
+      document.getElementById("widget-subtitle").textContent = `Intel ${cfg.platform.cavs} • ${cfg.platform.id} (${cfg.pci.slice(0,6)})`;
+      document.getElementById("widget-fw").textContent = cfg.fw;
+
+      let out = "";
+      if (state.activeTab === "plist") out = generatePlistPatch(cfg);
+      else if (state.activeTab === "script") out = generateTerminalScript(cfg);
+      else out = generateOpenCoreSnippet(cfg);
+      document.getElementById("code-content").textContent = out;
+    }
+
+    document.querySelectorAll("#gen-filter .chip").forEach(chip => {
+      chip.onclick = () => {
+        document.querySelectorAll("#gen-filter .chip").forEach(c => c.classList.remove("active"));
+        chip.classList.add("active");
+        state.genFilter = chip.dataset.gen;
+        populatePlatforms();
+      };
+    });
+
+    document.getElementById("platform-select").addEventListener("change", onPlatformChange);
+    ["pci-input", "fw-input", "macos-select", "opt-trim", "opt-patch-plist", "opt-installer", "opt-oc"]
+      .forEach(id => document.getElementById(id).addEventListener("input", updatePreview));
+
+    document.querySelectorAll(".code-tab").forEach(tab => {
+      tab.onclick = () => {
+        document.querySelectorAll(".code-tab").forEach(t => t.classList.remove("active"));
+        tab.classList.add("active");
+        state.activeTab = tab.dataset.tab;
+        updatePreview();
+      };
+    });
+
+    document.getElementById("copy-code-btn").onclick = () => {
+      copyText(document.getElementById("code-content").textContent);
+    };
+    document.getElementById("matrix-search").addEventListener("input", e => renderMatrix(e.target.value));
+
+    // =========================================================================
+    // 7. GITHUB REPO SYNC & LOCAL DROPZONE
+    // =========================================================================
+    async function syncGitHubRepo() {
+      const statusPill = document.getElementById("gh-status-pill");
+      statusPill.textContent = "⏳ Syncing...";
+      try {
+        const [repoRes, relRes] = await Promise.all([
+          fetch(`https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}`),
+          fetch(`https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases`)
+        ]);
+
+        if (!repoRes.ok) throw new Error(`GitHub API ${repoRes.status}`);
+        const repoData = await repoRes.json();
+        state.defaultBranch = repoData.default_branch || "main";
+
+        document.getElementById("nav-stars").textContent = `★ ${repoData.stargazers_count ?? 0}`;
+        document.getElementById("hero-universal-dl").href = `https://github.com/${REPO_OWNER}/${REPO_NAME}/archive/refs/heads/${state.defaultBranch}.zip`;
+
+        const treeRes = await fetch(`https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/git/trees/${state.defaultBranch}?recursive=1`);
+        if (treeRes.ok) {
+          const treeData = await treeRes.json();
+          state.repoTree = treeData.tree || [];
+          const fwFiles = state.repoTree.filter(f => f.path.endsWith(".ri"));
+          const kextFiles = state.repoTree.filter(f => f.path.includes(".kext/"));
+          document.getElementById("gh-files-pill").textContent = `Files: ${state.repoTree.length}`;
+          document.getElementById("gh-fw-pill").textContent = `Firmware .ri: ${fwFiles.length} | Kext entries: ${kextFiles.length}`;
+        }
+
+        if (relRes.ok) {
+          state.repoReleases = await relRes.json();
+          if (state.repoReleases.length > 0) {
+            const latest = state.repoReleases[0];
+            document.getElementById("gh-release-pill").textContent = `Release: ${latest.tag_name}`;
+            const zipAsset = (latest.assets || []).find(a => a.name.endsWith(".zip"));
+            if (zipAsset) document.getElementById("direct-release-btn").href = zipAsset.browser_download_url;
+          } else {
+            document.getElementById("gh-release-pill").textContent = "Release: source branch";
+          }
+        }
+
+        statusPill.textContent = `✅ Connected (${state.defaultBranch})`;
+        logBuild(`Synced ${REPO_OWNER}/${REPO_NAME} (${state.repoTree.length} tree items).`, "info");
+      } catch (err) {
+        statusPill.textContent = "⚠ Offline / Rate-limit fallback";
+        logBuild(`GitHub sync notice: ${err.message}. Local builder & script mode still active.`, "warn");
+      }
+    }
+
+    document.getElementById("refresh-gh-btn").onclick = syncGitHubRepo;
+
+    // Drag & Drop Local Universal Kext Zip
+    const dropzone = document.getElementById("dropzone");
+    const fileInput = document.getElementById("local-zip-input");
+    dropzone.onclick = () => fileInput.click();
+    dropzone.addEventListener("dragover", e => { e.preventDefault(); dropzone.classList.add("dragover"); });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", e => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      if (e.dataTransfer.files.length) handleLocalFile(e.dataTransfer.files[0]);
+    });
+    fileInput.onchange = e => { if (e.target.files.length) handleLocalFile(e.target.files[0]); };
+
+    function handleLocalFile(file) {
+      state.localZipFile = file;
+      document.getElementById("drop-status").textContent = `Loaded local archive: ${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+      logBuild(`Loaded local universal archive: ${file.name}`, "info");
+    }
+
+    // =========================================================================
+    // 8. IN-BROWSER KEXT CUSTOMIZER & ZIP PACKAGER (JSZip)
+    // =========================================================================
+    function patchInfoPlistText(xml, cfg) {
+      let out = xml;
+      if (cfg.patchPlist) {
+        // Update LSMinimumSystemVersion if present
+        if (/<key>LSMinimumSystemVersion<\/key>\s*<string>[^<]*<\/string>/.test(out)) {
+          out = out.replace(
+            /(<key>LSMinimumSystemVersion<\/key>\s*<string>)[^<]*(<\/string>)/,
+            `$1${cfg.minMacOS}$2`
+          );
+        }
+        // Update IOPCIPrimaryMatch if present
+        if (/<key>IOPCIPrimaryMatch<\/key>\s*<string>[^<]*<\/string>/.test(out)) {
+          out = out.replace(
+            /(<key>IOPCIPrimaryMatch<\/key>\s*<string>)[^<]*(<\/string>)/g,
+            `$1${cfg.pci}$2`
+          );
+        }
+      }
+      return out;
+    }
+
+    async function buildCustomPackage() {
+      if (typeof JSZip === "undefined") {
+        showToast("JSZip still loading, please wait 1s...");
+        return;
+      }
+
+      const cfg = getCurrentConfig();
+      const btn = document.getElementById("build-btn");
+      btn.disabled = true;
+      setProgress(10);
+      logBuild(`Starting custom build for ${cfg.platform.id} (${cfg.pci}, ${cfg.fw})...`, "info");
+
+      try {
+        const outZip = new JSZip();
+        let packedPrebuiltKext = false;
+
+        // Case A: User dropped a local .zip archive containing a .kext
+        if (state.localZipFile) {
+          logBuild(`Unpacking local archive: ${state.localZipFile.name}...`);
+          const loaded = await JSZip.loadAsync(state.localZipFile);
+          setProgress(45);
+
+          const entries = Object.keys(loaded.files);
+          let keptFw = 0, removedFw = 0;
+
+          for (const path of entries) {
+            const entry = loaded.files[path];
+            if (entry.dir) continue;
+
+            // Trim unused .ri firmware blobs
+            if (cfg.trimFw && path.toLowerCase().endsWith(".ri")) {
+              const fileName = path.split("/").pop();
+              if (fileName !== cfg.fw) {
+                removedFw++;
+                continue;
+              }
+              keptFw++;
+            }
+
+            if (path.endsWith("Contents/Info.plist") && cfg.patchPlist) {
+              const rawXml = await entry.async("string");
+              outZip.file(path, patchInfoPlistText(rawXml, cfg));
+              logBuild(`Patched ${path} -> ${cfg.pci}`, "info");
+            } else {
+              const bin = await entry.async("uint8array");
+              outZip.file(path, bin);
+            }
+          }
+          if (entries.some(p => p.includes(".kext/"))) packedPrebuiltKext = true;
+          logBuild(`Firmware trim complete: kept ${keptFw}, removed ${removedFw} unused .ri blobs.`);
+        }
+        // Case B: Repo contains a prebuilt .kext directory directly in the git tree
+        else if (state.repoTree.some(item => item.type === "blob" && item.path.includes(".kext/"))) {
+          const kextItems = state.repoTree.filter(item => item.type === "blob" && item.path.includes(".kext/"));
+          logBuild(`Found ${kextItems.length} kext files inside GitHub repo tree! Downloading...`, "info");
+
+          let done = 0;
+          for (const item of kextItems) {
+            if (cfg.trimFw && item.path.toLowerCase().endsWith(".ri")) {
+              const fileName = item.path.split("/").pop();
+              if (fileName !== cfg.fw) {
+                logBuild(`Trimmed unused firmware: ${fileName}`, "warn");
+                continue;
+              }
+            }
+            const rawUrl = `https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${state.defaultBranch}/${item.path}`;
+            const res = await fetch(rawUrl);
+            if (res.ok) {
+              if (item.path.endsWith("Contents/Info.plist") && cfg.patchPlist) {
+                const txt = await res.text();
+                outZip.file(item.path, patchInfoPlistText(txt, cfg));
+                logBuild(`Patched ${item.path} -> ${cfg.pci}`, "info");
+              } else {
+                const buf = await res.arrayBuffer();
+                outZip.file(item.path, buf);
+              }
+            }
+            done++;
+            setProgress(20 + Math.round((done / kextItems.length) * 55));
+          }
+          packedPrebuiltKext = true;
+        }
+        // Case C: Repo only contains source/configs -> generate Custom Builder & Patch Bundle
+        else {
+          logBuild("No prebuilt .kext binary found in repo tree; pulling source config & generating self-building custom bundle...", "warn");
+          setProgress(40);
+
+          // Fetch Info.plist or README or firmware from repo if available
+          const interestingFiles = state.repoTree.filter(item =>
+            item.type === "blob" && (
+              item.path.endsWith("Info.plist") ||
+              item.path.endsWith("Makefile") ||
+              item.path.endsWith(".md") ||
+              (item.path.endsWith(".ri") && (!cfg.trimFw || item.path.endsWith(cfg.fw)))
+            )
+          ).slice(0, 25);
+
+          for (const item of interestingFiles) {
+            try {
+              const res = await fetch(`https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${state.defaultBranch}/${item.path}`);
+              if (res.ok) {
+                if (item.path.endsWith("Info.plist") && cfg.patchPlist) {
+                  outZip.file(`repo-files/${item.path}`, patchInfoPlistText(await res.text(), cfg));
+                } else {
+                  outZip.file(`repo-files/${item.path}`, await res.arrayBuffer());
+                }
+              }
+            } catch (_) {}
+          }
+          outZip.file("Custom-Info-Patch.plist", generatePlistPatch(cfg));
+        }
+
+        setProgress(82);
+        if (cfg.includeInstaller) {
+          outZip.file("build-and-install.sh", generateTerminalScript(cfg), { unixPermissions: "755" });
+        }
+        if (cfg.includeOc) {
+          outZip.file("OpenCore-Quirks.plist", generateOpenCoreSnippet(cfg));
+        }
+        outZip.file("README_CUSTOM.txt", [
+          `LatSOF-Audio Custom Package (${cfg.platform.id})`,
+          `Repository: https://github.com/${REPO_OWNER}/${REPO_NAME}`,
+          `Target PCI ID: ${cfg.pci}`,
+          `Target Firmware: ${cfg.fw}`,
+          `Min macOS: ${cfg.minMacOS}`,
+          `Mode: ${packedPrebuiltKext ? "Patched Prebuilt .kext Bundle" : "Source Self-Builder & Patch Bundle"}`,
+          ``,
+          `Quick Terminal Install:`,
+          `  chmod +x build-and-install.sh && ./build-and-install.sh`
+        ].join("\n"));
+
+        setProgress(95);
+        const blob = await outZip.generateAsync({ type: "blob", compression: "DEFLATE" });
+        const fileName = `LatSOFAudio-${cfg.platform.id}-${cfg.pci.slice(0,6)}.zip`;
+
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = fileName;
+        a.click();
+        URL.revokeObjectURL(a.href);
+
+        setProgress(100);
+        logBuild(`SUCCESS! Downloaded ${fileName} (${(blob.size / 1024).toFixed(1)} KB).`, "info");
+        showToast(`Downloaded ${fileName}!`);
+      } catch (err) {
+        logBuild(`Build failed: ${err.message}`, "warn");
+        showToast("Build error — check log");
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    document.getElementById("build-btn").onclick = buildCustomPackage;
+
+    // =========================================================================
+    // 9. BOOTSTRAP
+    // =========================================================================
+    (function init() {
+      populatePlatforms();
+      renderMatrix();
+
+      // Auto-detect language or restore saved
+      const saved = localStorage.getItem("latsof_lang");
+      const navLang = (navigator.language || "en").toLowerCase();
+      let initial = "en";
+      if (saved && TRANSLATIONS[saved]) initial = saved;
+      else if (TRANSLATIONS[navLang]) initial = navLang;
+      else if (TRANSLATIONS[navLang.split("-")[0]]) initial = navLang.split("-")[0];
+
+      applyLanguage(initial);
+      syncGitHubRepo();
+    })();
+  </script>
+</body>
+</html>
+```
