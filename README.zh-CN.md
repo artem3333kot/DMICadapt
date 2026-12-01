@@ -1,86 +1,70 @@
-# LatSOF-Audio — 用 Sound Open Firmware (SOF) 把 Intel 数字麦克风（DMIC）带进 macOS
+# DMICadapt — 适用于 macOS 的 Sound Open Firmware (SOF) DMIC 驱动
 
-**中文说明** | [English](README.md)
+> **在 macOS 上将 Intel Smart Sound Technology (SST / cAVS) 数字麦克风 (DMIC) 作为原生 `IOAudioEngine` 输入设备使用。**
 
-这是一个纯内核态（in-kernel）实现的 macOS 内核扩展（kext），把联想小新 13（Comet Lake / ALC257 / cAVS 1.8 DSP）上**从未在 macOS 里活过的内置数字麦克风**做成真正的系统默认输入设备——语音备忘录、QuickTime、浏览器，所有 Core Audio 应用直接可用，**开机零操作**。
+[![Platform](https://img.shields.io/badge/Platform-Intel%20cAVS%201.8%20%2F%202.5-0071C5?style=flat-square&logo=intel)](https://github.com/thesofproject/sof)
+[![macOS](https://img.shields.io/badge/macOS-13%20%E2%80%93%2026%20(x86__64)-000000?style=flat-square&logo=apple)](https://www.apple.com/macos/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
-## 背景：为什么 DMIC 在 macOS 上天然是死的
+`DMICadapt` 是一款面向 **Intel 第 10 代至第 14 代**（Comet Lake 至 Raptor Lake Refresh）平台的独立**通用** macOS 内核扩展（`DMICadapt.kext`）。它直接在内核中引导 **Sound Open Firmware (SOF)**，在运行时根据 SoC 的 PCI ID 自动选择匹配的固件镜像，并将 DSP 的 PDM 数字麦克风作为标准 macOS 内置麦克风（`imic`）暴露出来，同时与 `AppleHDA` / `AppleALC` 和平共存。
 
-Comet Lake 之后的 Intel 笔记本，内置麦克风（PDM 数字麦）接在 CPU 内部的 **cAVS DSP** 上，而不是 Realtek 编解码器上。AppleHDA 只会驱动 codec 的模拟路径，**从不初始化 DSP**——所以无论怎么改 AppleALC layout、注入 DeviceProperties，DMIC 都不可能出声。Linux 那边的答案是 Sound Open Firmware（SOF）；本项目把这套能力整个搬进了 macOS kext。
+---
 
-## 五层洋葱（ macOS 上 DMIC 的全部障碍）
+## 已验证硬件
 
-1. **VT-d 静默吞掉 DSP 侧 DMA**——DSP master 的 PCIe 取数在 macOS VT-d 域中无映射，被丢弃且**连故障位都不置**。修复：OC `Kernel → Quirks → DisableIoMapper = true`。
-2. **BDL 地址被截断**——VT-d 关闭后，`IODMACommand` 的 32 位地址位对 >4GB 物理页强做 <4GB 重映射（`bdlBus ≠ bdlPhys`）→ ROM/loader 读到垃圾描述符。修复：改用 64 位 BDL 寻址（Linux 在 CML 上同样如此）。
-3. **永远不要在 AppleHDA 活着时劫持 HDA 命令环**——早期设计让 kext 代答 CORB/RIRB codec 命令（hdaInit=3）。SOF 固件常驻后，这会吞掉 AppleHDA 在飞的 verb（实测 58 条）→ codec 命令通道失同步 → AppleHDA 播放 StartIO 永久死锁在控制器锁上 → **任何 App 出声即全机冻结**。生产档 `hdaInit=0`，完全不碰 AppleHDA 的领地。
-4. **产品化**——开机自动装载：重试引擎合成生产参数串、DSP 初始化恒 defer 离开 matching 线程、自动 arm，开机约 3.5 秒麦克风就位，用户零操作。保险丝：boot-arg `latsof-auto=0`（持久）/ `sysctl kern.latsof_lab="auto=0"`（运行时）。
-5. **TCC 麦克风权限**——以上全部修好后，App 录不进去还可能是 macOS 隐私权限（TCC）没给。引擎日志里音频在流、App 收不到就是它。TCC 在 **App 启动时**评估：完全退出（Cmd+Q）重开即生效。
+| 机型 | CPU / SoC | cAVS 代际 | PCI ID | 声卡编解码器 (AppleHDA) | 状态 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Acer Aspire 3 A315-59** | Core i5-1235U (Alder Lake-U) | **cAVS 2.5** | `0x51C8` | 模拟扬声器/耳机口保持不变 | **可用** (`sof-adl.ri`) |
+| **联想小新 13 (Lenovo XiaoXin 13)** *(上游基础)* | Core i7-10710U (Comet Lake) | **cAVS 1.8** | `0x02C8` | Realtek ALC257 | **可用** (`sof-cml.ri`) |
 
-完整的取证式排障故事（spindump 死锁铁证、DPIB 只读分水岭、"一次开机 ≈ 8 个实验格"预算制、A/B 开机判定矩阵）见 [docs/JOURNEY.md](docs/JOURNEY.md)。
+### 支持的 Intel cAVS PCI ID 与固件映射
 
-## 架构
+将 [thesofproject/sof-bin](https://github.com/thesofproject/sof-bin/releases) 中 `sof/intel-signed/`（而非 `sof-ipc4/`）目录下的任意或全部 **IPC3** 固件镜像放入 `kext/DMICadapt/Firmware/`。构建系统会自动嵌入所有存在的 `.ri` 文件，`selectFirmware()` 会在启动时选择正确的镜像：
 
-```
-                     macOS kernel
-┌──────────────────────────────────────────────────────────┐
-│  LatSOFAudio.kext                                        │
-│  IOAudioEngine (imic) ← LatSOFKernelAudio（默认输入）      │
-│        │ 捕获：cycle-wheel DMIC DMA + jackPoll 引擎       │
-│        ▼                                                 │
-│  LatSOFAudioDevice                                       │
-│   ├─ HDA 控制器寄存器（PCI 0x1f.3，cAVS 1.8）              │
-│   ├─ SOF 固件：.incbin 内嵌 → CL loader → ROM 握手        │
-│   ├─ IPC mailbox（ROUND-TRIP 验证 + topology 解析）        │
-│   ├─ HDAS DMA 捕获流（64 位 BDL）                          │
-│   ├─ 生产自动装载（defer → ARMED → 引擎）                  │
-│   └─ UserClient 实验台（sysctl 实验旋钮）                  │
-└──────────────────────────────────────────────────────────┘
-        │ PCI / HDAS                    │ I2C（codec 音量）
-        ▼                               ▼
-   Intel cAVS DSP ── SOF fw (sof-cml.ri) ── DMIC PDM ×2
-   （AppleHDA 继续独占 ALC257：扬声器+耳机——完全不受影响）
-```
+| 世代 / 系列 | cAVS 代际 | Core Mask | PCI ID | 内嵌固件 | 回退固件 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **第 10 代 Comet Lake** | 1.8 | `0xF` | `0x02C8`, `0x06C8` | `sof-cml.ri` | — |
+| **Cannon Lake** | 1.8 | `0xF` | `0xA348` | `sof-cnl.ri` | `sof-cml.ri` |
+| **第 11 代 Tiger Lake-LP** | 2.5 | `0x1` | `0xA0C8` | `sof-tgl.ri` | — |
+| **第 11 代 Tiger Lake-H** | 2.5 | `0x1` | `0x43C8` | `sof-tgl-h.ri` | `sof-tgl.ri` |
+| **第 12 代 Alder Lake-P/U/S** | 2.5 | `0x1` | `0x51C8`–`0x51CF`, `0x7AD0`, `0x7A2C`, `0x7A28` | `sof-adl.ri` | — |
+| **第 12 代 Alder Lake-N** | 2.5 | `0x1` | `0x54C8` | `sof-adl-n.ri` | `sof-adl.ri` |
+| **第 13 / 14 代 Raptor Lake** | 2.5 | `0x1` | `0x51CA`, `0x51CB`, `0x51CE`, `0x51CF`, `0x7A50` | `sof-rpl.ri` | `sof-adl.ri` |
 
-核心设计点：**共存**。扬声器/耳机继续由 AppleHDA 全权负责；本 kext 只驱动 DSP/DMIC 侧，精心共享控制器（电源态感知、借流守卫、空闲时 AFG/I2C 轮询全门控），并留有紧急停机保险丝，坏装载永远拖不垮播放。
+> [!NOTE]
+> **第 14 代说明：** 桌面端 Raptor Lake Refresh（`0x7A50`）与移动端 Core 1xxU（`0x51C8..`）仍使用 cAVS 2.5 / IPC3，受支持。Meteor Lake（Core Ultra 1xx）使用 ACE / IPC4（`sof-mtl.ri`），**不兼容**。
+>
+> **其他笔记本电脑能用吗？**  
+> 如果你的笔记本采用连接到 Intel cAVS DSP 的标准双麦 `PDM0` DMIC 阵列（48 kHz / 32-bit），通常可以工作。无论声卡型号如何，模拟扬声器和耳机插孔仍由 `AppleHDA` / `AppleALC` 管理。配备 4 麦阵列（`PDM0 + PDM1`）或自定义 ACPI NHLT 时钟/极性设置的机型，可能需要调整 [DMICadaptDevice.cpp](kext/DMICadapt/DMICadaptDevice.cpp) 中的 `DAI_CONFIG`。
 
-## 需求
+---
 
-- cAVS 1.x DSP 且 DMIC 接在其上的 Intel 平台（Comet Lake 已验证；ICL/TGL 需换固件与 topology）
-- OpenCore/Clover，`DisableIoMapper=true` 或正确映射的 VT-d
-- Command Line Tools（纯 clang 构建，不需要 Xcode 工程）
-- 可重建 AuxKC / 关闭内核扩展用户同意（`kmutil create -z` 等）
-- 对应 SoC 的 SOF 固件（如 `sof-cml.ri`，从 [sof-bin releases](https://github.com/thesofproject/sof-bin/releases) 下载）
+## 项目背景
 
-## 构建
+在现代 Intel 笔记本电脑（Comet Lake 至 Alder Lake / Raptor Lake）上，`AppleHDA` / `AppleALC` 仅驱动模拟 HDA 声卡（扬声器和 3.5 mm 耳机口）。PDM 数字麦克风物理连接到 **Intel cAVS DSP**，而非声卡编解码器——因此 macOS 不会初始化它们，任何 `AppleALC` layout ID 或 `DeviceProperties` 注入都无法使其工作。
 
-```bash
-git clone https://github.com/pokipoi/LatSOF-Audio.git
-cd LatSOF-Audio/kext
-cp ~/Downloads/sof-cml.ri LatSOFAudio/Firmware/
-make                # → LatSOFAudio.kext (x86_64)
-```
+`DMICadapt` 将 Linux 的 SOF 引导与采集管线整合进单个 macOS 内核扩展，且不会干扰 `AppleHDA`。
 
-## 安装与验证
+---
 
-```bash
-sudo kmutil install --volume / --path-with-history ./LatSOFAudio.kext
-sudo kmutil create -z
-```
+## 架构说明
 
-重启即用。检查：
-
-```bash
-log show --last 2m --predicate 'eventMessage CONTAINS "LatSOF"'
-# 期望：cl OK rom=0x00000005 (FW_ENTERED)、IPC ROUND-TRIP OK、Topology 8 OK
-```
-
-引擎会注册为系统默认输入，所有 App 立即可录。
-
-## 文档
-
-- [docs/JOURNEY.md](docs/JOURNEY.md) —— 完整攻坚台账：走过的弯路、抓内核死锁的取证、胜利时刻的数据链
-- [docs/ADAPTING.md](docs/ADAPTING.md) —— 移植指南：其他机型 / 其他 SoC / 其他 codec 如何套用，五层洋葱各自适用于谁
-
-## 许可
-
-MIT（见 [LICENSE](LICENSE)）。SOF 固件构建时从 [sof-bin](https://github.com/thesofproject/sof-bin) 获取（Intel/NXP 等，BSD-3-Clause / GPL-2.0 双许可），本仓库不分发。
+```text
+                           macOS Kernel
+┌────────────────────────────────────────────────────────────────┐
+│  DMICadapt.kext                                                │
+│                                                                │
+│  IOAudioEngine (imic) ◄── DMICadaptKernelAudio (default input) │
+│        │  DMIC capture via HDAS DMA (48 kHz / 32-bit / 2ch)    │
+│        ▼                                                       │
+│  DMICadaptDevice                                               │
+│   ├─ PCI & cAVS Gen detection (1.8 vs 2.5 core mask & regs)    │
+│   ├─ SOF Firmware (.incbin) ──► CL DMA loader ──► ROM boot     │
+│   ├─ IPC3 Mailbox (FW_READY, PIPE3 DMIC topology, PM_RESTORE)  │
+│   ├─ Coexistence guards (never hijacks AppleHDA CORB/RIRB)     │
+│   └─ Safety fuses (dmicadapt_auto=0 boot-arg & sysctl lab)     │
+└────────────────────────────────────────────────────────────────┘
+          │ PCI BAR0 / BAR4 (HDA + DSP)
+          ▼
+   Intel cAVS DSP ──► SOF Firmware (sof-adl.ri) ──► DMIC PDM0 ×2
+   (AppleHDA keeps full ownership of speakers & headphone jack)
